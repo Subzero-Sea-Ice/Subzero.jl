@@ -125,14 +125,19 @@ end
 _gog_points(p) = [GOG.getpoint(p, j) for j in 1:GOG.npoint(p)]
 _gog_padding_is_zero(p) = all(iszero, p.coords[p.i, (GOG.npoint(p) + 1):end, :])
 
-#= Run `f(i, args...)` for `i in 1:n` in a kernel on `backend`, and wait for it. The arguments
-must be on the device and isbits, e.g. arrays moved with `Adapt.adapt(backend, x)`. =#
+#= Run `f(i, args...)` for `i in 1:n` in a kernel on `backend`, and wait for it. 
+Arguments must be on the device and isbits, e.g. arrays moved with
+`Adapt.adapt(backend, x)`. Let KernelAbstractions choose the workgroup size because
+a fixed one can exceed the limit of a large kernel (in terms of estimated stack usage).
+This depends on the machine (e.g. PoCL on github CI only allowed 224 work-items for the
+collision kernel resulting in an "ArgumentError: Work-group size has more than 224
+work-items, the maximum for this kernel" error). =#
 @kernel function _gog_test_kernel!(f, args)
     i = @index(Global)
     @inline f(i, args...)
 end
 function _gog_launch!(f, backend, n, args...)
-    _gog_test_kernel!(backend, 256)(f, args; ndrange = n)
+    _gog_test_kernel!(backend)(f, args; ndrange = n)
     KA.synchronize(backend)
     return
 end
