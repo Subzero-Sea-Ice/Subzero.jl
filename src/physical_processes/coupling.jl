@@ -48,7 +48,7 @@ Note:
     Points can be outside of the grid, so index can be less than 1 or greater
     than the number of grid lines in a given direction.
 =#
-function find_center_cell_index(xp, yp, grid::Union{RegRectilinearGrid, dev_RegRectilinearGrid})
+function find_center_cell_index(xp, yp, grid::Union{RegRectilinearGrid, DeviceRegRectilinearGrid})
     xidx = floor(Int, (xp - grid.x0)/(grid.Δx) + 0.5) + 1
     yidx = floor(Int, (yp - grid.y0)/(grid.Δy) + 0.5) + 1
     return xidx, yidx
@@ -121,40 +121,73 @@ end
 
 #-------------- Interpolation of Ocean and Atmosphere --------------#
 
-"""
-    axis_stencil()
+#=
+Linear interpolation of the ocean and atmosphere fields between grid lines, with the
+arithmetic of Interpolations.jl's `linear_interpolation`, so that the results round the same:
+- If a boundary is periodic, the interpolation is "gridded" on both axes: the cell is the one
+  with knot(k) < x <= knot(k + 1), and the weight is (x - knot(k)) / (knot(k + 1) - knot(k)).
+- If all boundaries are open, it's a "scaled B-spline" on a window of lines m:M around the
+  floe's points (Δd lines more on each side, plus one), and the weight depends on where the
+  window starts.
+Each `axis_stencil` returns the indices of the two field values to combine and the weight of
+the second.
+=#
 
-Compute the indexes of the closest grid lines to a given point within a floe
+# Grid line k (any k) on an axis, as the interpolation uses it
+grid_line(l::GridLines, k, N, ::NonPeriodicBoundary) = l.lines[k]
+function grid_line(l::GridLines, k, N, ::PeriodicBoundary)
+    k < 1 && return l.below[k + N]
+    k > N && return l.above[k - N]
+    return l.lines[k]
+end
+# The index in the field of grid line k
+field_index(k, N, ::NonPeriodicBoundary) = k
+field_index(k, N, ::PeriodicBoundary) = mod1(k, N)
 
-## _Positional arguments_
-- `x`: coordinate of the floe point
-- `x0`: coordinate of the first grid line on this axis
-- `Δx`: distance between neighbouring grid lines
-- `N`: number of grid cells on an axis
-- boundary type
-
-## _Returns_
-- `mod(i, N) + 1`: the index of the line before the point
-- `mod(i + 1, N) + 1`: the index of the line after the point
-- `s - k`: the weight within [0,1[
-"""
-function axis_stencil(x, x0, Δx, N, ::PeriodicBoundary)
-    s = (x - x0) / Δx #point distance from firs line in cells 
-    k = floor(s)      #number of cells passed
-    i = unsafe_trunc(Int, k)   # k as an integer, with no error handling
-    return mod(i, N) + 1, mod(i + 1, N) + 1, s - k
+# Gridded: x is in the cell with grid_line(k) < x <= grid_line(k + 1)
+function axis_stencil(x, l::GridLines, x0, Δx, N, b)
+    k = floor(Int, (x - x0) / Δx) + 1  # a first guess, corrected by the loops
+    while (b isa PeriodicBoundary || k > 1) && grid_line(l, k, N, b) >= x
+        k -= 1
+    end
+    while grid_line(l, k + 1, N, b) < x
+        k += 1
+    end
+    lo, hi = grid_line(l, k, N, b), grid_line(l, k + 1, N, b)
+    return field_index(k, N, b), field_index(k + 1, N, b), (x - lo) / (hi - lo)
 end
 
-#=
-Non-periodic boundary: the field has N + 1 grid lines and no wrap-around.
-Points are already filtered by `in_bounds`, so x is within [x0, x0 + N * Δx].
-The cell index is clamped to [0, N - 1] so that a point exactly on the last grid
-line uses lines N and N + 1 with weight 1, instead of reading past the array.
-=#
-function axis_stencil(x, x0, Δx, N, ::NonPeriodicBoundary)
-    s = (x - x0) / Δx
-    i = clamp(unsafe_trunc(Int, floor(s)), 0, N - 1)
-    return i + 1, i + 2, s - i
+# Scaled B-spline, on the window of lines m:M
+function axis_stencil(x, l::GridLines{FT}, m, M) where FT
+    n = M - m + 1
+    s = (x - l.window_start[m]) / l.step + one(FT)
+    s = clamp(s, one(FT), FT(n))
+    f = floor(s)
+    f = ifelse(s == n, f - one(FT), f)
+    fi = unsafe_trunc(Int, f)
+    return m + fi - 1, m + fi, s - f
+end
+
+# The stencils on both axes: B-splines if all boundaries are open, gridded otherwise
+axis_stencils(x, y, grid, win, ::NonPeriodicBoundary, ::NonPeriodicBoundary) =
+    (axis_stencil(x, grid.xlines, win[1], win[2])...,
+        axis_stencil(y, grid.ylines, win[3], win[4])...)
+axis_stencils(x, y, grid, win, east, north) =
+    (axis_stencil(x, grid.xlines, grid.x0, grid.Δx, grid.Nx, east)...,
+        axis_stencil(y, grid.ylines, grid.y0, grid.Δy, grid.Ny, north)...)
+
+#= The window of grid lines (mx, Mx, my, My) that the interpolation uses for floe i if all
+boundaries are open: the lines around the cells of its first `npoints` points in `grid_idx`,
+with Δd more lines on each side, plus one. =#
+function interp_window(grid_idx, i, npoints, grid, Δd)
+    xmin, xmax = grid_idx[i, 1, 1], grid_idx[i, 1, 1]
+    ymin, ymax = grid_idx[i, 1, 2], grid_idx[i, 1, 2]
+    for j in 2:npoints
+        xmin, xmax = min(xmin, grid_idx[i, j, 1]), max(xmax, grid_idx[i, j, 1])
+        ymin, ymax = min(ymin, grid_idx[i, j, 2]), max(ymax, grid_idx[i, j, 2])
+    end
+    return (max(1, xmin - Δd - 1), min(grid.Nx + 1, xmax + Δd + 1),
+        max(1, ymin - Δd - 1), min(grid.Ny + 1, ymax + Δd + 1))
 end
 
 # Compute the value of one or more fields at a point (x, y) using a bilinear interpolation
@@ -162,15 +195,15 @@ end
 # - x, y = point coordinates
 # - grid = model's grid on the device
 # - domain = model's domain on the device
+# - win = the floe's window of grid lines, (mx, Mx, my, My), used if all boundaries are open
 # - fields = a tuple of matrices such as (atmos.u, atmos.v)
 # Returns: 
 # - a tuple of numbers, one per matrix, in the same order as fields.
-function interpolate_fields(x, y, grid, domain, fields::Tuple)
-    i1, i2, tx = axis_stencil(x, grid.x0, grid.Δx, grid.Nx, domain.east)
-    j1, j2, ty = axis_stencil(y, grid.y0, grid.Δy, grid.Ny, domain.north)
+function interpolate_fields(x, y, grid, domain, win, fields::Tuple)
+    i1, i2, tx, j1, j2, ty = axis_stencils(x, y, grid, win, domain.east, domain.north)
     return map(fields) do f
-        (1 - ty) * ((1 - tx) * f[i1, j1] + tx * f[i2, j1]) +
-             ty  * ((1 - tx) * f[i1, j2] + tx * f[i2, j2])
+        tx * (ty * f[i2, j2] + (1 - ty) * f[i2, j1]) +
+            (1 - tx) * (ty * f[i1, j2] + (1 - ty) * f[i1, j1])
     end
 end
 
@@ -183,8 +216,8 @@ end
 # - constants for air density and ice-atmosphere drag coefficient
 # Returns:
 # - stress on the floe point on x and y
-function atmosphere_forcing(x, y, upoint, vpoint, atmos, grid, domain, c)
-    uatm, vatm = interpolate_fields(x, y, grid, domain, (atmos.u, atmos.v))
+function atmosphere_forcing(x, y, upoint, vpoint, atmos, grid, domain, win, c)
+    uatm, vatm = interpolate_fields(x, y, grid, domain, win, (atmos.u, atmos.v))
     Δu_AI = uatm - upoint
     Δv_AI = vatm - vpoint
     norm = sqrt(Δu_AI^2 + Δv_AI^2)
@@ -205,8 +238,8 @@ end
 # - drag stress from the ocean along x and y
 # - the pressure gradient stress
 # - heat flux at the floe point
-function ocean_forcing(x, y, upoint, vpoint, ocean, ma_ratio, grid, domain, c)
-    uocn, vocn, hflx_factor = interpolate_fields(x, y, grid, domain,
+function ocean_forcing(x, y, upoint, vpoint, ocean, ma_ratio, grid, domain, win, c)
+    uocn, vocn, hflx_factor = interpolate_fields(x, y, grid, domain, win,
                                                  (ocean.u, ocean.v, ocean.hflx_factor))
     Δu_OI = uocn - upoint
     Δv_OI = vocn - vpoint
@@ -503,8 +536,6 @@ function one_way_coupling(
     grid_idx,
 ) where {FT}
 
-    grid.floe_loc_n_cells[i] = 0 # number of ocean cells crossed by each floe
-
     npoints = calc_subfloe_values!(
         floes,
         i,
@@ -516,6 +547,7 @@ function one_way_coupling(
     if npoints == 0
         floes.status[i] = Int32(remove)
     else
+        win = interp_window(grid_idx, i, npoints, grid, coupling_settings.Δd)
         # Add coriolis stress to total stress - same for every point
         xcoriolis = (floes.mass[i]/floes.area[i]) * consts.f * floes.v[i]
         ycoriolis = (floes.mass[i]/floes.area[i]) * consts.f * floes.u[i]
@@ -541,6 +573,7 @@ function one_way_coupling(
                 atmos,
                 grid,
                 domain,
+                win,
                 consts
             )
             τx_ocn, τy_ocn, τx_p∇, τy_p∇, hflx_factor = ocean_forcing(
@@ -552,6 +585,7 @@ function one_way_coupling(
                 floes.mass[i]/floes.area[i],
                 grid,
                 domain,
+                win,
                 consts,
             )
             τx = τx_atm + τx_p∇ + τx_ocn
@@ -565,6 +599,7 @@ function one_way_coupling(
             tot_hflx_factor += hflx_factor
             # Save floe info onto the grid
             if coupling_settings.two_way_coupling_on 
+                throw(ArgumentError("Two-way coupling is not yet implemented"))
                 floe_to_grid_info!(
                     i,
                     grid_idx[i, j, 1],
@@ -738,17 +773,12 @@ the ice and atmosphere on the ocean if the coupling is two-way.
 function timestep_coupling!(
     dev_floes,
     dev_model,
-    model,
     Δt,
     consts,
     coupling_settings,
     floe_settings,
     backend,
 )
-    empty!.(model.grid.floe_locations)
-    if coupling_settings.two_way_coupling_on && backend == CPU()
-        empty!.(model.ocean.scells)
-    end
     calc_one_way_coupling!(
         dev_floes,
         dev_model.grid,
@@ -759,14 +789,15 @@ function timestep_coupling!(
         consts,
         backend,
     )
-    if coupling_settings.two_way_coupling_on && backend == CPU()
+    if coupling_settings.two_way_coupling_on
+        throw(ArgumentError("Two-way coupling is not currently supported"))
         #TODO copy the dev_model into model to fix the current logic
         calc_two_way_coupling!(
-            model.floes,
-            model.grid,
-            model.atmos,
-            model.ocean,
-            model.domain,
+            dev_model.floes,
+            dev_model.grid,
+            dev_model.atmos,
+            dev_model.ocean,
+            dev_model.domain,
             floe_settings,
             consts,
             Δt,

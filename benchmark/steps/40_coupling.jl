@@ -46,7 +46,7 @@ register_step!(;
         floes = load_floes(n)
         model = make_model(floes, n)
         dev_floes = adapt(backend, Subzero.FixedWidthFloes(floes))
-        dev_model = Subzero.adapt_model(model, backend)
+        dev_model = adapt(backend, Subzero.DeviceModel(model))
         Subzero.timestep_coupling!(dev_floes, dev_model, model, input_Δt(), input_constants(floes),
             CouplingSettings(), input_floe_settings(model.grid), backend)
         KernelAbstractions.synchronize(backend)
