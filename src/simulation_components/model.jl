@@ -67,11 +67,11 @@ struct Model{FT, GT, DT, FLT}
     end
 end
 
-struct dev_Model{
-    G<:dev_RegRectilinearGrid,
-    O<:dev_Ocean,
-    A<:dev_Atmos,
-    D<:dev_Domain,
+struct DeviceModel{
+    G<:DeviceRegRectilinearGrid,
+    O<:DeviceOcean,
+    A<:DeviceAtmos,
+    D<:DeviceDomain,
 }
     grid::G
     ocean::O
@@ -81,9 +81,14 @@ struct dev_Model{
     # floes::FixedWidthFloes
 end
 
+Adapt.@adapt_structure DeviceModel
 
-Adapt.@adapt_structure dev_Model
-
+DeviceModel(model::Model) = DeviceModel(
+    DeviceRegRectilinearGrid(model.grid),
+    DeviceOcean(model.ocean),
+    DeviceAtmos(model.atmos),
+    DeviceDomain(model.domain),
+)
 
 """
     Model{FT, GT, DT, FLT} 

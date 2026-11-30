@@ -35,12 +35,12 @@ struct Domain{FT, NB, SB, EB, WB, TT}
     end
 end
 
-struct dev_Domain{FT<:AbstractFloat,
+struct DeviceDomain{FT<:AbstractFloat,
     NB<:AbstractBoundary{North, FT},
     SB<:AbstractBoundary{South, FT},
     EB<:AbstractBoundary{East, FT},
     WB<:AbstractBoundary{West, FT},
-    #TODO to be implemented
+    #TODO to be implemented for collisions 
     # StructArray{TopographyElement{FT}} where FT
     #     struct TopographyElement{FT}<:AbstractDomainElement{FT}
     #         poly::Polys{FT}
@@ -52,7 +52,9 @@ struct dev_Domain{FT<:AbstractFloat,
     east::EB
     west::WB
 end
-Adapt.@adapt_structure dev_Domain
+Adapt.@adapt_structure DeviceDomain
+
+DeviceDomain(domain::Domain) = DeviceDomain(domain.north, domain.south, domain.east, domain.west)
 
 """
     Domain{FT, NB, SB, EB, WB, TT} 
