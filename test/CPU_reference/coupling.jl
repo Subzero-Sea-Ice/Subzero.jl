@@ -108,7 +108,7 @@ Note:
     Points can be outside of the grid, so index can be less than 1 or greater
     than the number of grid lines in a given direction.
 =#
-function _ref_find_center_cell_index(xp, yp, grid::Union{RegRectilinearGrid, dev_RegRectilinearGrid})
+function _ref_find_center_cell_index(xp, yp, grid::Union{RegRectilinearGrid, DeviceRegRectilinearGrid})
     xidx = floor(Int, (xp - grid.x0)/(grid.Δx) + 0.5) + 1
     yidx = floor(Int, (yp - grid.y0)/(grid.Δy) + 0.5) + 1
     return xidx, yidx
