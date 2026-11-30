@@ -15,8 +15,7 @@ const FLOE_DEF = "`floe::Floe`: singular floe within the simulation"
     rmax::FT                # distance of vertix farthest from centroid (m)
     moment::FT              # mass moment of intertia
     angles::Vector{FT}      # interior angles of floe in degrees
-    bonds::Vector{Int} = Vector{Int}()     # Indices of neighboring floes
-    bond_break_mode :: Vector{Int} = Vector{Int}()  
+    bonds::Vector{Int} = Vector{Int}()     # per edge: id of bonded neighbour (>0), 0 = no bond, -1/-2/-3 = broken in tension/compression/shear
     # Monte Carlo Points ---------------------------------------------------
     x_subfloe_points::Vector{FT}        # x-coordinates for integration with ocean/atmos centered at origin
     y_subfloe_points::Vector{FT}        # y-coordinates for integration with ocean/atmos centered at origin
@@ -236,7 +235,6 @@ The fifth catagory is **timesteping values**. These are values from the previous
 function _init_bond_fields(::Type{FT}, nedges::Int) where FT
     return (
         bonds               = zeros(Int, nedges),
-        bond_break_mode     = zeros(Int, nedges),
         ind_bond_force_xy   = [zeros(FT, 2) for _ in 1:nedges],
         ind_bond_force_nt   = [zeros(FT, 2) for _ in 1:nedges],
         ind_bond_stiff_nt   = [zeros(FT, 2) for _ in 1:nedges],
