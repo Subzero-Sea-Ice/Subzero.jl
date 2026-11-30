@@ -22,6 +22,7 @@ using Test
     include("test_physical_processes/test_simplification.jl")
     include("test_physical_processes/test_ridge_raft.jl")
     include("test_physical_processes/test_welding.jl")
+    include("test_physical_processes/test_bonds.jl")
     include("test_floe_utils.jl")
     include("test_simulation_components/model.jl")
     include("test_output.jl")
