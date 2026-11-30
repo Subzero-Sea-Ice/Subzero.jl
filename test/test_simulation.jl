@@ -38,9 +38,8 @@ end
         sims = [make_simulation(Subzero.KernelAbstractions.CPU()), make_simulation(backend)]
         with_logger(NullLogger()) do
             for sim in sims
-                dev_model = Subzero.adapt_model(sim.model, sim.backend)
                 for tstep in 0:sim.nΔt
-                    timestep_sim!(sim, dev_model, tstep)
+                    timestep_sim!(sim, tstep)
                 end
             end
         end
