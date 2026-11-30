@@ -3,6 +3,10 @@ include("../CPU_reference/coupling.jl")
 #=
 Helpers to test the port on GPU of timestep_coupling
 =#
+
+# The Δd of the reference interpolation, CouplingSettings()'s
+const _TEST_Δd = CouplingSettings().Δd
+
 # Saves npoints (number of in-bounds sub-floe points of floe i), which launch_per_floe! would discard
 function _subfloe_values_test!(floes, i, grid, domain, cart, gidx, npoints)
     npoints[i] = Subzero.calc_subfloe_values!(floes, i, grid, domain, cart, gidx)
@@ -13,12 +17,13 @@ end
 function _interpolate_test!(floes, i, grid, domain, atmos, ocean, cart, gidx, npoints, vals)
     n = Subzero.calc_subfloe_values!(floes, i, grid, domain, cart, gidx)
     npoints[i] = n
+    win = Subzero.interp_window(gidx, i, n, grid, _TEST_Δd)
     for j in 1:n
         x, y = cart[i, j, 1], cart[i, j, 2]
         vals[i, j, 1], vals[i, j, 2] =
-            Subzero.interpolate_fields(x, y, grid, domain, (atmos.u, atmos.v))
+            Subzero.interpolate_fields(x, y, grid, domain, win, (atmos.u, atmos.v))
         vals[i, j, 3], vals[i, j, 4], vals[i, j, 5] =
-            Subzero.interpolate_fields(x, y, grid, domain, (ocean.u, ocean.v, ocean.hflx_factor))
+            Subzero.interpolate_fields(x, y, grid, domain, win, (ocean.u, ocean.v, ocean.hflx_factor))
     end
     return
 end
@@ -26,6 +31,7 @@ end
 function _atmosphere_forcing(floes, i, grid, domain, atmos, cart, gidx, npoints, vals, consts)
     n = Subzero.calc_subfloe_values!(floes, i, grid, domain, cart, gidx)
     npoints[i] = n
+    win = Subzero.interp_window(gidx, i, n, grid, _TEST_Δd)
     for j in 1:n
         x, y = cart[i, j, 1], cart[i, j, 2]
         xcentered = cart[i, j, 1] - floes.centroid[i, 1]
@@ -35,13 +41,14 @@ function _atmosphere_forcing(floes, i, grid, domain, atmos, cart, gidx, npoints,
         upoint = floes.u[i] - floes.ξ[i] * rad * sin(θ)
         vpoint = floes.v[i] + floes.ξ[i] * rad * cos(θ)
         vals[i, j, 1], vals[i, j, 2] =
-            Subzero.atmosphere_forcing(x, y, upoint, vpoint, atmos, grid, domain, consts)
+            Subzero.atmosphere_forcing(x, y, upoint, vpoint, atmos, grid, domain, win, consts)
     end
 end
 
 function _ocean_forcing(floes, i, grid, domain, ocean, cart, gidx, npoints, vals, consts)
     n = Subzero.calc_subfloe_values!(floes, i, grid, domain, cart, gidx)
     npoints[i] = n
+    win = Subzero.interp_window(gidx, i, n, grid, _TEST_Δd)
     for j in 1:n
         x, y = cart[i, j, 1], cart[i, j, 2]
         xcentered = cart[i, j, 1] - floes.centroid[i, 1]
@@ -53,7 +60,7 @@ function _ocean_forcing(floes, i, grid, domain, ocean, cart, gidx, npoints, vals
         vals[i, j, 1], vals[i, j, 2],
         vals[i, j, 3], vals[i, j, 4],
         vals[i, j, 5] =
-            Subzero.ocean_forcing(x, y, upoint, vpoint, ocean, floes.mass[i]/floes.area[i], grid, domain, consts)
+            Subzero.ocean_forcing(x, y, upoint, vpoint, ocean, floes.mass[i]/floes.area[i], grid, domain, win, consts)
     end
 end
 
@@ -75,11 +82,6 @@ function _coupling_test_model(::Type{FT}, ns_bc, ew_bc) where FT
     floes.centroid[2] .= (FT(5e2),   FT(5e3))    # straddles the west edge
     floes.centroid[3] .= (FT(1.25e4), FT(5e3))   # fully east of the grid: n = 0 if east-west is open
 # 
-    # floe_settings = FloeSettings(FT; subfloe_point_generator = SubGridPointsGenerator(FT; grid, npoint_per_cell = 2))
-    # hmean = 0.25  # mean floe height
-    # Δh = 0.0      # difference in floe heights - here all floes are the same height
-    # floe_generator = VoronoiTesselationFieldGenerator(FT; nfloes = 50, concentrations = [0.75], hmean, Δh)
-    # floes = initialize_floe_field(FT; generator = floe_generator, domain, rng = Xoshiro(1), floe_settings)
     return Model(; grid, ocean, atmos, domain, floes)
 end
 
@@ -723,10 +725,11 @@ end
         @test isapprox(model6.floes[1].trqOA/area, 523.2361, atol = 2e-1)
     end
 
-    @testset "Sub-floe points & interpolation on GPU: $backend, $FT, NS=$ns, EW=$ew" for backend in test_backends(),
+
+    @testset "Sub-floe points & new interpolation logic: $backend, $FT, NS=$ns, EW=$ew" for backend in test_backends(),
             FT in (Float64, Float32), ns in (OpenBoundary, PeriodicBoundary), ew in (OpenBoundary, PeriodicBoundary)
         model = _coupling_test_model(FT, ns, ew)
-        dm = Subzero.adapt_model(model, backend)
+        dm = Subzero.adapt(backend, Subzero.DeviceModel(model))
         fwf = Subzero.FixedWidthFloes(model.floes)
 
         nfloes, maxp = fwf.n_floes, size(fwf.x_subfloe_points, 2)
@@ -758,14 +761,20 @@ end
         end
         @test npts == npts_cpu
         @test gidx == gidx_cpu
-        @test isapprox(cart, cart_cpu; rtol = 10eps(FT))
-        @test all_approx(vals, vals_cpu; atol = 10eps(FT))
+
+        # Bit for bit with Float64 on the CPU, where the new interpolation must match
+        # Interpolations.jl exactly. On GPU backends (and JLBackend), allow round-off.
+        exact = FT == Float64 && backend isa Subzero.KernelAbstractions.CPU
+        tol = exact ? 0 : 10eps(FT)
+
+        @test isapprox(cart, cart_cpu; rtol = tol)
+        @test all_approx(vals, vals_cpu; rtol = tol)
     end
 
     @testset "Atmosphere and ocean forcing in one-way-coupling: $backend, $FT, NS=$ns, EW=$ew" for backend in test_backends(),
             FT in (Float64, Float32), ns in (OpenBoundary, PeriodicBoundary), ew in (OpenBoundary, PeriodicBoundary)
         model = _coupling_test_model(FT, ns, ew)
-        dm = Subzero.adapt_model(model, backend)
+        dm = Subzero.adapt(backend, Subzero.DeviceModel(model))
         fwf = Subzero.FixedWidthFloes(model.floes)
 
         nfloes, maxp = fwf.n_floes, size(fwf.x_subfloe_points, 2)
@@ -825,8 +834,7 @@ end
                 )
             end
         end
-        # @test all_approx(atm_vals, atm_cpu; atol = 10eps(FT))
-        # @test all_approx(ocean_vals, ocean_cpu; atol = 10eps(FT))
+        
         for (vals, ref) in ((atm_vals, atm_cpu), (ocean_vals, ocean_cpu)), c in axes(ref, 3)
             v, r = view(vals, :, :, c), view(ref, :, :, c)
             @test all_approx(v, r; atol = 20*eps(FT) * maximum(abs, r))
@@ -837,7 +845,7 @@ end
             FT in (Float64, Float32), ns in (OpenBoundary, PeriodicBoundary), ew in (OpenBoundary, PeriodicBoundary)
 
         model = _coupling_test_model(FT, ns, ew)
-        dm = Subzero.adapt_model(model, backend)
+        dm = Subzero.adapt(backend, Subzero.DeviceModel(model))
         fwf = Subzero.FixedWidthFloes(model.floes)
         dev_floes = Subzero.adapt(backend, fwf)
 
@@ -877,11 +885,6 @@ end
             CouplingSettings(),
             Subzero.Constants(),
         )
-
-        # @test all_approx(gpu_floes.fxOA, model.floes.fxOA; atol = 10eps(FT)* tolerances[:,1])
-        # @test all_approx(gpu_floes.fyOA, model.floes.fyOA; atol = 10eps(FT)* tolerances[:,2])
-        # @test all_approx(gpu_floes.trqOA, model.floes.trqOA; atol = 10eps(FT)* tolerances[:,3])
-        # @test all_approx(gpu_floes.hflx_factor, model.floes.hflx_factor; atol = 10eps(FT)* tolerances[:,4])
 
         # Only the first nfloes rows are floes in use; the rest is spare capacity
         in_use = 1:nfloes
