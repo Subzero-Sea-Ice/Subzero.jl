@@ -25,7 +25,7 @@ Launch it with [`launch_per_floe!`](@ref) rather than directly.
 end
 
 """
-    launch_per_floe!(f, backend, floes, args...; workgroup_size = 512)
+    launch_per_floe!(f, backend, floes, args...; workgroup_size = nothing)
 
 Calls `f(floes, i, args...)` for every floe `i` in use (`1:floes.n_floes`), as a kernel on
 `backend`; the spare rows of `floes` are left alone. `f`
@@ -44,14 +44,20 @@ The kernel runs asynchronously: call `KernelAbstractions.synchronize(backend)` b
 - `args...`: extra arguments passed on to `f`. They must be isbits.
 
 ## _Keyword arguments_
-- `workgroup_size::Int`: number of floes per workgroup (Default = 512)
+- `workgroup_size::Union{Int, Nothing}`: number of floes per workgroup, or `nothing` to let
+    KernelAbstractions choose it for the backend and the kernel (Default = `nothing`). A fixed
+    size can be more than a backend allows for a large kernel: PoCL limits the workgroup size
+    by the kernel's estimated stack use, which depends on the machine (on GitHub CI it allowed
+    only 224 for the collision force kernel).
 
 ##  _Returns_
 - Nothing. `f` updates `floes` in-place.
 """
-function launch_per_floe!(f, backend, floes, args...; workgroup_size = 512)
+function launch_per_floe!(f, backend, floes, args...; workgroup_size = nothing)
     # Some GPU backends can't launch a kernel without threads
     floes.n_floes == 0 && return
-    per_floe_kernel!(backend, workgroup_size)(f, floes, args, ndrange = floes.n_floes)
+    kernel! = isnothing(workgroup_size) ? per_floe_kernel!(backend) :
+        per_floe_kernel!(backend, workgroup_size)
+    kernel!(f, floes, args, ndrange = floes.n_floes)
     return
 end
