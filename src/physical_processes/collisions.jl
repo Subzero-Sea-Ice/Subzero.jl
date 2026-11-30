@@ -1243,7 +1243,23 @@ function timestep_collisions!(
     update_boundaries!(domain, Δt)
     # Update floes not directly calculated above where i>j - can't be parallel
     for i in eachindex(floes)
-        # Update fuse information
+        #= Update fuse information
+
+        TODO: bugs, to be discussed with the original developers (the GPU port keeps this
+        behaviour until then):
+        1. Fusing with ghosts: `fuse_idx` can hold the index of a ghost (> n_init_floes), and
+           a ghost can be marked to fuse (here or in `floe_floe_interaction!`) or to be
+           removed (`floe_domain_element_interaction!`). Neither is passed to the ghost's
+           parent, and `timestep_sim!` removes the ghosts before `fuse_floes!`, so the mark
+           is lost, and the index usually refers to no floe: `fuse_floes!` then throws a
+           `BoundsError`. If floes were appended in the meantime (ridging or fracture
+           pieces), it refers to one of them, which is fused instead.
+        2. Not checked: `fracture_floes!` also runs before `fuse_floes!` and deletes the rows
+           of fractured floes, which shifts the indices of later floes, so `fuse_idx` may
+           refer to the wrong floe if a floe fractures in the same timestep.
+        Duplicates in `fuse_idx` are harmless: floe i adds itself to `fuse_idx` of each floe
+        idx in its list, and idx (> i) adds itself to that of i again, but `fuse_floes!`
+        skips a floe that is already marked to be removed. =#
         if floes.status[i].tag == fuse
             for idx in floes.status[i].fuse_idx
                 floes.status[idx].tag = fuse
