@@ -1,6 +1,6 @@
 # timestep_coupling!: forces of the ocean and the atmosphere on the floes, from the floes'
 # subfloe points on the grid. One-way coupling is ported: a KernelAbstractions kernel on
-# FixedWidthFloes and the model moved to the device with adapt_model.
+# FixedWidthFloes and the model moved to the device with  DeviceModel(model_CPU)
 
 const COUPLING_FIELDS = (:fxOA, :fyOA, :trqOA, :hflx_factor)
 
@@ -24,7 +24,8 @@ register_step!(;
         consts, settings = input_constants(floes), CouplingSettings()
         fs = input_floe_settings(model.grid)
         dev_floes = adapt(backend, Subzero.FixedWidthFloes(floes))
-        dev_model = Subzero.adapt_model(model, backend)
+        dev_model = adapt(backend, Subzero.DeviceModel(model))
+
         trial = @bench(begin
                 Subzero.timestep_coupling!($dev_floes, $dev_model, $model, $(input_Δt()),
                     $consts, $settings, $fs, $backend)

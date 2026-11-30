@@ -21,7 +21,7 @@ current_sim(n, backend) = input_simulation(n; backend, timestep_sim_settings(loa
 # ocean, atmosphere and domain on the device, made once per simulation as in run!.
 baseline_step(sim) = t -> Subzero.timestep_sim!(sim, t)
 function current_step(sim)
-    dev_model = Subzero.adapt_model(sim.model, sim.backend)
+    dev_model = adapt(sim.backend, Subzero.DeviceModel(sim.model))
     return t -> Subzero.timestep_sim!(sim, dev_model, t)
 end
 
