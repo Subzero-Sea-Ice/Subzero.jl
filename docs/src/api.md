@@ -137,6 +137,7 @@ update_boundaries!
 add_ghosts!
 GhostWorkspace
 find_collision_pairs!
+floe_floe_interactions!
 ```
 
 ### Coupling Methods

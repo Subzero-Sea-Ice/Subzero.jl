@@ -94,12 +94,12 @@ end
 _computes_in_float64(job) = occursin(r"\bdouble\b|\bfpext\b",
     sprint(io -> KA.POCL.GPUCompiler.code_llvm(io, job; dump_module = true)))
 
-#= Whether the first kernel that `launch()` launches on the CPU backend computes in Float64,
-as `_float64_kernels` checks, but without compiling the kernel to machine code or running it:
-generating its LLVM IR takes seconds, where POCL can take minutes to compile a large kernel.
-The kernel must not have been compiled already. =#
+#= The compilation job of the first kernel that `launch()` launches on the CPU backend,
+without compiling the kernel to machine code or running it, to check its code: generating
+its typed code or LLVM IR takes seconds, where POCL can take minutes to compile a large
+kernel. The kernel must not have been compiled already. =#
 struct _StopCompile <: Exception end
-function _kernel_computes_in_float64(launch)
+function _first_kernel_job(launch)
     job = Ref{Any}()
     try
         KA.POCL.GPUCompiler.with_compile_hook(launch, j -> (job[] = j; throw(_StopCompile())))
@@ -107,8 +107,12 @@ function _kernel_computes_in_float64(launch)
         e isa _StopCompile || rethrow()
     end
     isassigned(job) || error("no kernel was compiled: it may have been compiled already")
-    return _computes_in_float64(job[])
+    return job[]
 end
+
+# Whether the first kernel that `launch()` launches computes in Float64, as `_float64_kernels`
+# checks, without compiling it to machine code (see `_first_kernel_job`)
+_kernel_computes_in_float64(launch) = _computes_in_float64(_first_kernel_job(launch))
 
 #= Run `launch()`. With Float32 on the CPU backend, also check that the kernels it launches
 don't compute in Float64, so that they can run on GPUs without Float64, such as Apple GPUs
