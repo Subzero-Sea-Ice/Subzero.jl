@@ -123,6 +123,23 @@ end
             workspace = Subzero.GhostWorkspace(small))
         @test Subzero.capacity(dev) > Subzero.capacity(small)
         @test length(ws.counts) == Subzero.capacity(dev)
+        #= A workspace of the same capacity, for floes on another backend or with the other
+        float type, is replaced by one for these floes =#
+        other_backend = backend isa typeof(Subzero.KernelAbstractions.CPU()) ?
+            JLArrays.JLBackend() : Subzero.KernelAbstractions.CPU()
+        other_FT = FT == Float64 ? Float32 : Float64
+        cpu = deepcopy(floes)
+        Subzero.add_ghosts!(cpu, domains.both)
+        for other in (
+                Subzero.adapt(other_backend, Subzero.FixedWidthFloes(floes; capacity = 2n)),
+                Subzero.adapt(backend, Subzero.FixedWidthFloes(_ghost_test_floes(other_FT);
+                    capacity = 2n)))
+            fwf = Subzero.adapt(backend, Subzero.FixedWidthFloes(floes; capacity = 2n))
+            dev, ws = Subzero.add_ghosts!(fwf, domains.both, backend;
+                workspace = Subzero.GhostWorkspace(other))
+            @test ws.shifts isa typeof(fwf.rmax)
+            @test isempty(_differing_fields(Subzero.adapt(Array, dev), cpu))
+        end
         #= Removing the ghosts, as timestep_sim! does, and adding them again to the same
         arrays, as the next timestep would, when the rows of the old ghosts still hold their
         values. =#

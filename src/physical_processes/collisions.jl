@@ -961,6 +961,208 @@ radii to form a bounding circle.
 _potential_interaction(centroid1, centroid2, rmax1, rmax2) =
     ((centroid1[1] - centroid2[1])^2 + (centroid1[2] - centroid2[2])^2) < (rmax1 + rmax2)^2
 
+#=
+Finding the pairs of floes that may collide, on a device (`FixedWidthFloes`).
+
+A pair of floes (i, j) with i < j may collide if their bounding circles overlap
+(`_potential_interaction`) and they aren't the same floe: a floe and its ghosts are the same
+floe. A floe and its ghosts can then pass this test with another floe and its ghosts in several
+pairs. Two pairs that share neither floe, e.g. (A, B) and (A's ghost, B's ghost), are usually
+the same contact moved across a periodic boundary, and counting both would double its force.
+A pair that shares a floe with another, e.g. (A, B) and (A, B's ghost), is a different contact:
+a long floe can touch both another floe and that floe's ghost. So, of the pairs of the same two
+floes, the first that passes `_potential_interaction`, in order of i and then of j, is used,
+and a later one only if it shares a floe with the first.
+
+TODO: the reasons above are inferred, not confirmed. The CPU code that this copies
+(`timestep_collisions!`) applies the same rule but doesn't say why, in particular why a later
+pair that shares a floe with the first is kept.
+
+The pairs are found in order of i and then of j, because the forces of a floe's collisions are
+added up in that order, and floating-point addition depends on the order.
+
+`FixedWidthFloes` has no floe ids, and only a parent floe (ghost id 0) lists its ghosts, so the
+first step stores each floe's parent, which tells whether two floes are the same floe. The
+steps:
+1. `_find_parent!`: per parent floe, store it as the parent of itself and of its ghosts.
+2. `_count_collision_pairs!`: per floe i, the number of its pairs (i, j) with j > i.
+3. `_scan_total!`: a scan of these counts, which gives each floe the rows of its pairs, and the
+   total, which the host needs to make sure that the pairs fit.
+4. `_write_collision_pairs!`: per floe i, write its pairs to those rows, in order of j.
+
+All floes in use take part, whatever their status. Every floe is checked against every later
+floe, so the work is O(n²) in the number of floes, and floe i checks n - i floes.
+=#
+
+#=
+Scratch memory for finding the pairs of floes with the capacity of `floes`, on the same
+device: the parent of each floe, the number of pairs per floe, its inclusive scan,
+AcceleratedKernels' scratch memory for the scan, a host buffer for the total, and the pairs
+(`pairs[k, 1]` and `pairs[k, 2]` are the floes i < j of pair k), with room for `max_pairs`
+pairs. Make it once and pass it to `find_collision_pairs!` so that it doesn't allocate
+device memory. The default room of 4 pairs per floe is generous: 10,000 synthetic floes
+at about 75% concentration have 1.4 pairs per floe.
+=#
+struct CollisionPairWorkspace{IT1, IT2, W}
+    parents::IT1
+    counts::IT1
+    offsets::IT1
+    scan::W
+    total::Vector{Int32}
+    pairs::IT2
+end
+
+function CollisionPairWorkspace(floes::FixedWidthFloes; max_pairs = 4 * capacity(floes))
+    parents = similar(floes.num_ghosts)
+    counts = similar(parents)
+    offsets = similar(parents)
+    scan = AK.workspace(AK.accumulate!, +, offsets, counts)
+    return CollisionPairWorkspace(parents, counts, offsets, scan, zeros(Int32, 1),
+        similar(floes.ghosts, max_pairs, 2))
+end
+
+"""
+    find_collision_pairs!(floes::FixedWidthFloes, backend; workspace = nothing)
+
+Find the pairs of floes `(i, j)` with `i < j` that may collide, on `backend`: their bounding
+circles overlap and they aren't the same floe (a floe and its ghosts). Of the pairs of a floe
+and its ghosts with another floe and its ghosts, the first in order (of `i`, then of `j`) is
+used, and a later one only if it shares a floe with the first, because the others are usually
+the same contact moved across a periodic boundary. These are the pairs for which
+`timestep_collisions!` calls `floe_floe_interaction!` when it runs on one thread.
+
+Returns the pairs and the workspace that holds them. The pairs are a view of the workspace's
+`pairs` array with one row per pair: `pairs[k, 1]` and `pairs[k, 2]` are the floes of pair `k`,
+in order of `i` and then of `j`. `workspace` is a `CollisionPairWorkspace` for the capacity of
+`floes`, made if not given. It is returned as it is if it has room for the pairs; otherwise a
+workspace with a larger `pairs` array is returned, which should be passed to the next call.
+Without floes, no pairs and the given workspace (or `nothing`) are returned. This waits for
+the kernels to finish, because the number of pairs is needed on the host.
+"""
+function find_collision_pairs!(floes::FixedWidthFloes, backend; workspace = nothing)
+    # no pairs: an empty view of an array of the same type, so that the return type is the same
+    floes.n_floes == 0 && return view(floes.ghosts, 1:0, 1:2), workspace
+    ws = _collision_pair_workspace(workspace, floes)
+    launch_per_floe!(_find_parent!, backend, floes, ws.parents)
+    fill!(ws.counts, 0)
+    launch_per_floe!(_count_collision_pairs!, backend, floes, ws.parents, ws.counts)
+    # the counts of the spare rows are zero, so the last element of the scan is the total
+    npairs = _scan_total!(ws.offsets, ws.counts, ws.scan, ws.total, backend)
+    if npairs > size(ws.pairs, 1)
+        # rare: make room for the pairs and 25% more
+        pairs = similar(ws.pairs, npairs + cld(npairs, 4), 2)
+        ws = CollisionPairWorkspace(ws.parents, ws.counts, ws.offsets, ws.scan, ws.total, pairs)
+    end
+    launch_per_floe!(_write_collision_pairs!, backend, floes, ws.parents, ws.counts,
+        ws.offsets, ws.pairs)
+    #= Kernels on the same backend run in order, so the next step could use the pairs
+    without waiting; this waits so that the pairs can be read on the host, as after
+    `add_ghosts!`. =#
+    KernelAbstractions.synchronize(backend)
+    return view(ws.pairs, 1:npairs, 1:2), ws
+end
+
+# The given workspace if it fits the capacity of floes and is on their backend, else a new one
+function _collision_pair_workspace(workspace, floes)
+    if isnothing(workspace) || length(workspace.counts) != capacity(floes) ||
+            !(workspace.counts isa typeof(floes.num_ghosts))
+        return CollisionPairWorkspace(floes)
+    end
+    return workspace
+end
+
+#=
+A parent floe i is the parent of itself and of its ghosts. A ghost doesn't know its parent
+(only the parent lists its ghosts), so the parent writes it.
+=#
+function _find_parent!(floes::FixedWidthFloes, i, parents)
+    floes.ghost_id[i] == 0 || return
+    parents[i] = Int32(i)
+    for k in 1:floes.num_ghosts[i]
+        parents[floes.ghosts[i, k]] = Int32(i)
+    end
+    return
+end
+
+# Floe k of the floes with parent p: p itself (k = 0), then its ghosts
+@inline _parent_member(floes::FixedWidthFloes, p, k) = k == 0 ? p : floes.ghosts[p, k]
+
+# `_potential_interaction` of floes i and j
+@inline _potential_interaction(floes::FixedWidthFloes, i, j) = _potential_interaction(
+    (floes.centroid[i, 1], floes.centroid[i, 2]), (floes.centroid[j, 1], floes.centroid[j, 2]),
+    floes.rmax[i], floes.rmax[j])
+
+#=
+The first pair of the floes with parents p and q (p ≠ q) that passes `_potential_interaction`:
+of these pairs (i, j) with i < j, the one with the smallest i, and then the smallest j.
+Returns the floe of the pair with parent p and the one with parent q, or (0, 0) if no pair
+passes. Each pair finds the first pair of its two floes itself, instead of looking it up in a
+table that all pairs share: a parent has at most `MAX_GHOSTS` ghosts, so this checks at most
+16 pairs.
+=#
+@inline function _first_collision_pair(floes::FixedWidthFloes, p, q)
+    first_ij = (typemax(Int32), typemax(Int32))
+    first_p, first_q = zero(p), zero(q)
+    for kp in 0:floes.num_ghosts[p], kq in 0:floes.num_ghosts[q]
+        a, b = _parent_member(floes, p, kp), _parent_member(floes, q, kq)
+        ij = minmax(a, b)
+        # tuples compare by their first elements, then by their second
+        if ij < first_ij && _potential_interaction(floes, ij...)
+            first_ij, first_p, first_q = ij, a, b
+        end
+    end
+    return first_p, first_q
+end
+
+#=
+Whether floes i < j are a pair that may collide: they aren't the same floe, they pass
+`_potential_interaction`, and they share a floe with the first pair of the same two floes
+(or are that pair).
+=#
+@inline function _is_collision_pair(floes::FixedWidthFloes, parents, i, j)
+    p, q = parents[i], parents[j]
+    p == q && return false
+    _potential_interaction(floes, i, j) || return false
+    first_p, first_q = _first_collision_pair(floes, p, q)
+    return i == first_p || j == first_q
+end
+
+#=
+Go through the pairs (i, j) of floe i with j > i, in order of j, and write them to `pairs`
+from row `row + 1` on, or only count them if `pairs` is `nothing`. Returns the number of pairs.
+Counting and writing use this one loop, so that they find the same pairs.
+=#
+@inline function _collision_pairs!(pairs, floes::FixedWidthFloes, parents, i, row)
+    n = Int32(0)
+    for j in (i + 1):floes.n_floes
+        if _is_collision_pair(floes, parents, i, j)
+            n += Int32(1)
+            _store_pair!(pairs, row + n, i, j)
+        end
+    end
+    return n
+end
+
+_store_pair!(::Nothing, row, i, j) = nothing
+@inline function _store_pair!(pairs, row, i, j)
+    pairs[row, 1] = Int32(i)
+    pairs[row, 2] = Int32(j)
+    return
+end
+
+# The number of pairs of floe i, to give each floe its rows in `pairs` with a scan
+function _count_collision_pairs!(floes::FixedWidthFloes, i, parents, counts)
+    counts[i] = _collision_pairs!(nothing, floes, parents, i, Int32(0))
+    return
+end
+
+# Write the pairs of floe i to its rows: after the `offsets[i] - counts[i]` pairs of floes 1:i-1
+function _write_collision_pairs!(floes::FixedWidthFloes, i, parents, counts, offsets, pairs)
+    counts[i] == 0 && return
+    _collision_pairs!(pairs, floes, parents, i, offsets[i] - counts[i])
+    return
+end
+
 """
     timestep_collisions!(...)
 
@@ -1042,7 +1244,23 @@ function timestep_collisions!(
     update_boundaries!(domain, Δt)
     # Update floes not directly calculated above where i>j - can't be parallel
     for i in eachindex(floes)
-        # Update fuse information
+        #= Update fuse information
+
+        TODO: bugs, to be discussed with the original developers (the GPU port keeps this
+        behaviour until then):
+        1. Fusing with ghosts: `fuse_idx` can hold the index of a ghost (> n_init_floes), and
+           a ghost can be marked to fuse (here or in `floe_floe_interaction!`) or to be
+           removed (`floe_domain_element_interaction!`). Neither is passed to the ghost's
+           parent, and `timestep_sim!` removes the ghosts before `fuse_floes!`, so the mark
+           is lost, and the index usually refers to no floe: `fuse_floes!` then throws a
+           `BoundsError`. If floes were appended in the meantime (ridging or fracture
+           pieces), it refers to one of them, which is fused instead.
+        2. Not checked: `fracture_floes!` also runs before `fuse_floes!` and deletes the rows
+           of fractured floes, which shifts the indices of later floes, so `fuse_idx` may
+           refer to the wrong floe if a floe fractures in the same timestep.
+        Duplicates in `fuse_idx` are harmless: floe i adds itself to `fuse_idx` of each floe
+        idx in its list, and idx (> i) adds itself to that of i again, but `fuse_floes!`
+        skips a floe that is already marked to be removed. =#
         if floes.status[i].tag == fuse
             for idx in floes.status[i].fuse_idx
                 floes.status[idx].tag = fuse
@@ -1433,9 +1651,11 @@ It is passed to the kernels as a number.
 _ghost_axis(::PeriodicBoundary{<:Union{East, West}}) = 1
 _ghost_axis(::PeriodicBoundary{<:Union{North, South}}) = 2
 
-# The given workspace if it fits the capacity of floes, else a new one
+#= The given workspace if it fits the capacity of floes and is on their backend, with their
+float type, else a new one. `shifts` is made like `floes.rmax`, so its type is both. =#
 function _ghost_workspace(workspace, floes)
-    if isnothing(workspace) || length(workspace.counts) != capacity(floes)
+    if isnothing(workspace) || length(workspace.counts) != capacity(floes) ||
+            !(workspace.shifts isa typeof(floes.rmax))
         return GhostWorkspace(floes)
     end
     return workspace
@@ -1450,12 +1670,8 @@ function _count_ghosts(floes, axis, min_val, max_val, min_ext, max_ext, backend,
     fill!(workspace.counts, 0)
     launch_per_floe!(_count_ghosts!, backend, floes, workspace.counts, axis, min_val, max_val,
         min_ext, max_ext)
-    # the scan may run on the host's threads, so the kernel must have finished
-    KernelAbstractions.synchronize(backend)
-    AK.accumulate!(+, workspace.offsets, workspace.counts; workspace = workspace.scan)
-    last = length(workspace.offsets)
-    copyto!(workspace.total, 1, workspace.offsets, last, 1)
-    return Int(workspace.total[1])
+    return _scan_total!(workspace.offsets, workspace.counts, workspace.scan, workspace.total,
+        backend)
 end
 
 #=
