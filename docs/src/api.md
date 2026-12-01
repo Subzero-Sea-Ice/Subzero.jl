@@ -136,6 +136,7 @@ floe_domain_element_interaction!
 update_boundaries!
 add_ghosts!
 find_collision_pairs!
+floe_floe_interactions!
 ```
 
 ### Coupling Methods
@@ -188,6 +189,7 @@ calc_strain!
 ### Kernel Methods
 ```@docs
 launch_per_floe!
+launch_per_index!
 per_floe_kernel!
 ```
 

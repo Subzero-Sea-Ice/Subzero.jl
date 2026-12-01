@@ -80,8 +80,9 @@ over if/else flags.
   (`add_ghosts!` and `remove_ghosts!` for `FixedWidthFloes`, in `collisions.jl`) is
   ported too, but `timestep_sim!` doesn't use it yet. Neither does it use the parts of
   `timestep_collisions!` that are ported so far: finding the pairs of floes that may
-  collide (`find_collision_pairs!`) and the forces between two floes
-  (`floe_floe_interaction!` for `FixedWidthFloes`). The backend comes from
+  collide (`find_collision_pairs!`), the forces between two floes
+  (`floe_floe_interaction!` for `FixedWidthFloes`), and the forces of every pair, in
+  batches (`floe_floe_interactions!`). The backend comes from
   `Simulation(; backend)` (default `CPU()`), and the same kernels run on the CPU.
 - The goal is to run on any GPU that KernelAbstractions supports (NVIDIA, AMD, Apple,
   Intel), not just CUDA. Subzero doesn't depend on any GPU package: users load one
@@ -173,8 +174,9 @@ over if/else flags.
   compiler bug: a "GPU Kernel Exception" (e.g. `InexactError`) or wrong results, only when
   several threads of a workgroup took different branches, while the CPU backends and
   workgroups of one thread were right. Making the large functions the kernel calls
-  `@noinline` fixed it (`GOG.intersection!` and `_many_intersect_normal_force`). If an
-  AMD result is wrong only with several threads per workgroup, try that first.
+  `@noinline` fixed it (`GOG.intersection!`, `_many_intersect_normal_force` and
+  `calc_normal_force`). If an AMD result is wrong only with several threads per workgroup,
+  try that first.
   TODO: the workaround is fragile. Storing `CollisionWorkspace.vertex_idx` as `Int` instead
   of `Int32` brings the GPU Kernel Exception back in the Float64 collision kernel, so rerun
   the AMD tests after changing that kernel, even in small ways.

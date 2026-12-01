@@ -459,7 +459,7 @@ Velocity of the point (x, y) of floe i, including the floe's rotation.
 TODO: the rotation's part looks wrong. A floe that rotates with angular velocity ξ around its
 centroid (cx, cy) moves the point with (-ξ(y - cy), ξ(x - cx)), not (ξ(x - cx), ξ(y - cy)).
 =#
-function _get_velocity(floes::FixedWidthFloes, i, x, y)
+@inline function _get_velocity(floes::FixedWidthFloes, i, x, y)
     u = floes.u[i] + floes.ξ[i] * (x - floes.centroid[i, 1])
     v = floes.v[i] + floes.ξ[i] * (y - floes.centroid[i, 2])
     return u, v
@@ -576,8 +576,14 @@ the clipping failed or the direction is NaN.
 
 TODO: the direction is reversed once for each region of the overlap after the move that
 intersects `region` and is larger, so two such regions cancel each other out.
+
+It's `@noinline` because of what looks like a compiler bug on AMD GPUs (see
+`GOG.intersection!`): the kernel of `floe_floe_interactions!` with Float64 floes threw a GPU
+kernel exception with several threads per workgroup, and gave the right results with one.
+Making this function, `calc_elastic_forces!`, `GOG.intersection_points!` or `GOG.intersects`
+`@noinline` each fixed it.
 =#
-function calc_normal_force(ws::CollisionWorkspace, p1::GOG.ArrayPolygon,
+@noinline function calc_normal_force(ws::CollisionWorkspace, p1::GOG.ArrayPolygon,
         p2::GOG.ArrayPolygon, region::GOG.ArrayPolygon, area, n_ipoints,
         force_factor::FT) where FT
     k = ws.k
@@ -620,9 +626,9 @@ end
 #=
 The normal forces on the first `n_regions` overlap regions of polygons `p1` and `p2`, which
 are in `ws.regions`. Each region that is large enough gets a force, which is written to row
-`ws.k` of `out` with its point (the region's centroid) and the region's area; its Δl (see
-`calc_normal_force`) is written to `ws.Δl`. Only if the polygons' edges intersect at two or
-more points do the regions get forces.
+`out.k` of `out` with its point (the region's centroid) and the region's area; its Δl (see
+`calc_normal_force`) is written to row `ws.k` of `ws.Δl`. Only if the polygons' edges
+intersect at two or more points do the regions get forces.
 
 Returns the number of forces, or a negative code (see `calc_normal_force`).
 =#
@@ -650,9 +656,10 @@ function calc_elastic_forces!(out::PairForces, ws::CollisionWorkspace, p1::GOG.A
                 force_factor)
             err < 0 && return err
         end
-        out.force[k, n_forces, 1], out.force[k, n_forces, 2] = force
-        out.point[k, n_forces, 1], out.point[k, n_forces, 2] = px, py
-        out.overlap[k, n_forces] = area
+        o = out.k
+        out.force[o, n_forces, 1], out.force[o, n_forces, 2] = force
+        out.point[o, n_forces, 1], out.point[o, n_forces, 2] = px, py
+        out.overlap[o, n_forces] = area
         ws.Δl[k, n_forces] = Δl
     end
     return n_forces
@@ -663,9 +670,11 @@ end
         i, j, consts, Δt, max_overlap)
 
 The collision forces on floe i from floe j: a normal force and friction for each region
-where they overlap enough. They are written to row `ws.k` of `out` (see `PairForces`),
-using row `ws.k` of `ws` (see `CollisionWorkspace`), so that a kernel can compute many pairs
-at once. The `floes` are only read, not modified. `max_overlap` is the fraction of either
+where they overlap enough. They are written to row `out.k` of `out` (see `PairForces`),
+using row `ws.k` of `ws` (see `CollisionWorkspace`) as scratch memory, so that a kernel can
+compute many pairs at once. The rows can differ: `floe_floe_interactions!` writes the forces
+of every pair to their own row, and reuses the rows of `ws` for one batch of pairs after
+another. The `floes` are only read, not modified. `max_overlap` is the fraction of either
 floe's area that the floes can overlap before they should fuse.
 
 Returns the number of forces n and whether the floes should fuse (then n is 0), or a
@@ -700,14 +709,15 @@ function floe_floe_interaction!(out::PairForces, ws::CollisionWorkspace,
     n = calc_elastic_forces!(out, ws, p1, p2, n_regions, force_factor)
     n < 0 && return n, false
     # Add the friction at each force's point, from the floes' velocities there
+    o = out.k
     for r in 1:n
-        px, py = out.point[k, r, 1], out.point[k, r, 2]
-        nx, ny = out.force[k, r, 1], out.force[k, r, 2]
+        px, py = out.point[o, r, 1], out.point[o, r, 2]
+        nx, ny = out.force[o, r, 1], out.force[o, r, 2]
         iu, iv = _get_velocity(floes, i, px, py)
         ju, jv = _get_velocity(floes, j, px, py)
         fx, fy = _calc_friction_force(iu, iv, ju, jv, nx, ny, ws.Δl[k, r], consts, Δt)
-        out.force[k, r, 1] = nx + fx
-        out.force[k, r, 2] = ny + fy
+        out.force[o, r, 1] = nx + fx
+        out.force[o, r, 2] = ny + fy
     end
     return n, false
 end
@@ -1161,6 +1171,321 @@ function _write_collision_pairs!(floes::FixedWidthFloes, i, parents, counts, off
     counts[i] == 0 && return
     _collision_pairs!(pairs, floes, parents, i, offsets[i] - counts[i])
     return
+end
+
+#=
+The collision forces of every pair of floes that may collide, on a device (`FixedWidthFloes`).
+
+`floe_floe_interaction!` computes the forces of one pair. `floe_floe_interactions!` runs it
+for every pair that `find_collision_pairs!` found, with one thread per pair. A pair's thread
+needs scratch memory for the clipping while it runs: a row of a `CollisionWorkspace`, which
+is 16 to 90 KiB, depending on the floes' number of points. A row for every pair would need
+memory in proportion to the number of pairs, about 1 to 5 GB for 55,000 pairs (40,000
+floes). So the workspace has a fixed number of rows, and the pairs are computed in batches of
+that size, one kernel launch per batch, which reuse the rows. Kernels on the same backend run
+in order, so a batch doesn't start before the previous one has finished with the rows. The
+results (the forces, their number, and whether the floes should fuse) are small and have a
+row per pair, because the next step needs all of them.
+
+A pair can need more room than a row has (`GOG.CLIP_TOO_SMALL`): more intersection points,
+overlap regions or forces. The CPU code can't run out of room, as its arrays grow, so such
+pairs are computed again, with twice the room, until they fit. Only these pairs are computed
+again, in a second workspace with a row for each such pair, up to the batch size, so that one
+unusual pair doesn't make every row larger. They are passed to the kernel as a list of pair
+indices; the first pass uses the list `1:max_pairs`, so that both are the same kernel, which
+is slow to compile.
+
+A pair whose overlap can't be computed (`GOG.CLIP_FAILED`, see `GOG.intersection!` and
+`calc_normal_force`) is where the CPU code throws an error, so this throws an error too.
+=#
+
+#=
+Memory for `floe_floe_interactions!`, on the floes' device, with room for `max_pairs` pairs.
+Make it once and pass it to each call, so that it doesn't allocate device memory, unless
+there are more pairs than it has room for or a pair needs more room than it has; then the
+call makes the arrays larger. Fields:
+- `collision`: the scratch memory of the pairs being computed, a `CollisionWorkspace` with
+  `batch_size` rows
+- `retry`: the same for the pairs that are computed again with more room, with a row for each,
+  up to `batch_size`
+- `forces`: the forces of each pair, a `PairForces`
+- `n_forces`: for each pair, its number of forces, or a negative code (`GOG.CLIP_TOO_SMALL`,
+  `GOG.CLIP_FAILED`)
+- `fuse`: for each pair, whether the floes should fuse
+- `ids`: `1:max_pairs`, the pairs of the first pass
+- `retry_ids`: the pairs that are computed again, in its first elements
+- `host_n_forces`: `n_forces` copied to the host, to find the pairs that need more room
+=#
+mutable struct FloeFloeInteractionWorkspace{CW<:CollisionWorkspace, PF<:PairForces, IT1, BT1}
+    collision::CW
+    retry::CW
+    forces::PF
+    n_forces::IT1
+    fuse::BT1
+    ids::IT1
+    retry_ids::IT1
+    host_n_forces::Vector{Int32}
+end
+
+function FloeFloeInteractionWorkspace(floes::FixedWidthFloes{FT}; batch_size = 1024,
+        max_pairs = 4 * capacity(floes), max_ipoints = 16, max_regions = 4) where FT
+    backend = KernelAbstractions.get_backend(floes.area)
+    max_points = size(floes.poly, 2)
+    collision = adapt(backend, CollisionWorkspace(FT, batch_size, max_points; max_ipoints,
+        max_regions))
+    retry = adapt(backend, CollisionWorkspace(FT, 0, max_points; max_ipoints = 2max_ipoints,
+        max_regions = 2max_regions))
+    ws = FloeFloeInteractionWorkspace(collision, retry,
+        adapt(backend, PairForces(FT, 0, max_regions)), similar(floes.num_ghosts, 0),
+        similar(floes.num_ghosts, Bool, 0), similar(floes.num_ghosts, 0),
+        similar(floes.num_ghosts, 0), Int32[])
+    _resize_pairs!(ws, max_pairs)
+    return ws
+end
+
+# The rows of a CollisionWorkspace, and its room per row: intersection points and regions
+_nrows(c::CollisionWorkspace) = size(c.ipoints, 1)
+_room(c::CollisionWorkspace) = (size(c.ipoints, 2), size(c.Δl, 2))
+
+# Make room for `max_pairs` pairs in the arrays with a row per pair, which are then undefined
+function _resize_pairs!(ws::FloeFloeInteractionWorkspace, max_pairs)
+    f = ws.forces
+    ws.forces = PairForces(similar(f.force, max_pairs, max_forces(f), 2),
+        similar(f.point, max_pairs, max_forces(f), 2), similar(f.overlap, max_pairs,
+        max_forces(f)), 0)
+    ws.n_forces = similar(ws.n_forces, max_pairs)
+    ws.fuse = similar(ws.fuse, max_pairs)
+    ws.ids = similar(ws.ids, max_pairs)
+    copyto!(ws.ids, collect(Int32(1):Int32(max_pairs)))
+    ws.retry_ids = similar(ws.retry_ids, max_pairs)
+    ws.host_n_forces = Vector{Int32}(undef, max_pairs)
+    return ws
+end
+
+#= Make room for `n` forces per pair, keeping the forces of the first `npairs` pairs: only the
+pairs that need more room are computed again, so the others' forces are kept =#
+function _resize_forces!(ws::FloeFloeInteractionWorkspace, npairs, n)
+    f = ws.forces
+    rows, m = size(f.force, 1), max_forces(f)
+    new = PairForces(similar(f.force, rows, n, 2), similar(f.point, rows, n, 2),
+        similar(f.overlap, rows, n), 0)
+    view(new.force, 1:npairs, 1:m, :) .= view(f.force, 1:npairs, 1:m, :)
+    view(new.point, 1:npairs, 1:m, :) .= view(f.point, 1:npairs, 1:m, :)
+    view(new.overlap, 1:npairs, 1:m) .= view(f.overlap, 1:npairs, 1:m)
+    ws.forces = new
+    return ws
+end
+
+#= The workspace to use for `npairs` pairs of `floes`: `workspace`, with more room for pairs
+if needed. A new one if there is none, or if it's for another float type, another kind of
+array (another backend), or polygons with fewer points than the floes have. A workspace for
+more points works for fewer, so it is kept when the floes' largest polygon gets smaller. A
+new workspace keeps the old one's batch size and the room per pair that its pairs needed, so
+that they aren't computed again. =#
+function _floe_floe_interaction_workspace(workspace, floes::FixedWidthFloes{FT}, npairs) where FT
+    max_pairs = max(4 * capacity(floes), npairs + cld(npairs, 4))
+    isnothing(workspace) && return FloeFloeInteractionWorkspace(floes; max_pairs)
+    if eltype(workspace.forces.force) != FT ||
+            !(workspace.n_forces isa typeof(floes.num_ghosts)) ||
+            size(workspace.collision.moved, 2) < size(floes.poly, 2)
+        return _remade_workspace(workspace, floes, max(max_pairs, length(workspace.n_forces)))
+    end
+    if npairs > length(workspace.n_forces)
+        # rare: make room for the pairs and 25% more
+        _resize_pairs!(workspace, npairs + cld(npairs, 4))
+    end
+    return workspace
+end
+
+# A new workspace for `floes`, with the batch size and room per pair of `old`
+function _remade_workspace(old::FloeFloeInteractionWorkspace, floes::FixedWidthFloes{FT},
+        max_pairs) where FT
+    max_ipoints, max_regions = _room(old.collision)
+    ws = FloeFloeInteractionWorkspace(floes; batch_size = _nrows(old.collision), max_pairs,
+        max_ipoints, max_regions)
+    retry_ipoints, retry_regions = _room(old.retry)
+    ws.retry = adapt(KernelAbstractions.get_backend(floes.area), CollisionWorkspace(FT, 0,
+        size(floes.poly, 2); max_ipoints = retry_ipoints, max_regions = retry_regions))
+    n = max_forces(old.forces)
+    n > max_forces(ws.forces) && _resize_forces!(ws, 0, n)
+    return ws
+end
+
+"""
+    floe_floe_interactions!(floes::FixedWidthFloes, pairs, consts, Δt, max_overlap, backend;
+        workspace = nothing)
+
+The collision forces of every pair of floes `(i, j)` in `pairs`, on `backend`: for each pair,
+the forces on floe `i` from floe `j`, as [`floe_floe_interaction!`](@ref) computes them for one
+pair, or whether the floes should fuse. `pairs` are the pairs that
+[`find_collision_pairs!`](@ref) returns, an `n × 2` array on the device. With those pairs,
+these are the forces that `timestep_collisions!` computes before it adds them to the floes.
+
+Returns the results and the workspace that holds them. The results are a NamedTuple:
+- `forces`: a `PairForces`, in which the forces of pair `k` are in row `k`, including forces
+  that are zero
+- `n_forces`: for each pair, its number of forces (0 if the floes should fuse)
+- `fuse`: for each pair, whether the floes should fuse
+`workspace` is a `FloeFloeInteractionWorkspace` for the floes, made if not given. It is
+returned with larger arrays if the pairs need more room, and should be passed to the next
+call. This waits for the kernels to finish, because it checks the results on the host.
+
+Throws an error if the overlap of a pair can't be computed: if the clipping fails, or the
+normal force has no direction (see `_many_intersect_normal_force`).
+
+## _Positional arguments_
+- `floes::FixedWidthFloes`: the floes, on `backend`
+- `pairs::AbstractMatrix{<:Integer}`: the pairs of floes, one per row, on `backend`. Those
+    from `find_collision_pairs!` are used as they are; other arrays are copied, so that every
+    call uses the same compiled kernel
+- `consts::Constants`: physical constants, with the floes' float type
+- `Δt`: the timestep, in seconds
+- `max_overlap`: the fraction of either floe's area that two floes can overlap before they
+    should fuse (`floe_floe_max_overlap` of the `CollisionSettings`)
+- `backend::KernelAbstractions.Backend`: backend to run the kernels on, e.g. `CPU()`
+"""
+function floe_floe_interactions!(floes::FixedWidthFloes, pairs, consts, Δt, max_overlap,
+        backend; workspace = nothing)
+    npairs = size(pairs, 1)
+    ws = _floe_floe_interaction_workspace(workspace, floes, npairs)
+    results = (; forces = ws.forces, n_forces = view(ws.n_forces, 1:npairs),
+        fuse = view(ws.fuse, 1:npairs))
+    npairs == 0 && return results, ws
+    #= The kernel is compiled for the types of its arguments, which takes minutes, so these are
+    always of the same types: the floes' float type, and the matrix that the pairs are in.
+    FT(Δt) gives the same results as an integer Δt, which the friction converts to FT. =#
+    FT = eltype(floes.area)
+    args = (_pair_matrix(pairs), consts, FT(Δt), FT(max_overlap), backend)
+    _pair_batches!(ws, ws.collision, ws.ids, npairs, floes, args...)
+    _check_pairs!(ws, npairs, backend)
+    # rare: compute the pairs that need more room again, with twice the room, until they fit
+    room = _room(ws.collision)
+    while (nretry = _retry_ids!(ws, npairs)) > 0
+        # twice the room of the last pass, and at least what earlier retries needed
+        last_room = room
+        room = max.(2 .* room, _room(ws.retry))
+        room[1] > _MAX_RETRY_IPOINTS && _throw_too_small(ws, pairs, npairs, last_room)
+        # a row for each such pair, in batches of at most the batch size
+        rows = min(nretry, _nrows(ws.collision))
+        if _nrows(ws.retry) < rows || any(_room(ws.retry) .< room)
+            ws.retry = adapt(backend, CollisionWorkspace(eltype(ws.forces.force), rows,
+                size(floes.poly, 2); max_ipoints = room[1], max_regions = room[2]))
+        end
+        room = _room(ws.retry)
+        room[2] > max_forces(ws.forces) && _resize_forces!(ws, npairs, room[2])
+        _pair_batches!(ws, ws.retry, ws.retry_ids, nretry, floes, args...)
+        _check_pairs!(ws, npairs, backend)
+    end
+    any(==(GOG.CLIP_FAILED), view(ws.host_n_forces, 1:npairs)) &&
+        _throw_failed(ws, pairs, npairs)
+    results = (; forces = ws.forces, n_forces = view(ws.n_forces, 1:npairs),
+        fuse = view(ws.fuse, 1:npairs))
+    return results, ws
+end
+
+#= The pairs as an `Int32` matrix whose first rows they are, of the type that the pairs of
+`find_collision_pairs!` are in: the matrix that they're a view of, or else a copy (which
+allocates, but only for pairs that don't come from `find_collision_pairs!`). =#
+_pair_matrix(pairs::AbstractMatrix{Int32}) = pairs
+_pair_matrix(pairs::AbstractMatrix) = _copy_pairs(pairs)
+function _pair_matrix(pairs::SubArray{Int32, 2, <:AbstractMatrix})
+    rows, cols = parentindices(pairs)
+    p = parent(pairs)
+    rows isa AbstractUnitRange && first(rows) == 1 && cols == axes(p, 2) == 1:2 && return p
+    return _copy_pairs(pairs)
+end
+function _copy_pairs(pairs)
+    m = similar(pairs, Int32, size(pairs))
+    m .= pairs
+    return m
+end
+
+#= Compute the pairs `ids[1:n]` in batches of the rows of `collision`. Kernels on the same
+backend run in order, so a batch doesn't start before the previous one is done with the
+rows. =#
+function _pair_batches!(ws, collision, ids, n, floes, pairs, consts, Δt, max_overlap, backend)
+    rows = _nrows(collision)
+    w = _PAIR_WORKGROUP_SIZE
+    for first in 1:rows:n
+        nb = min(rows, n - first + 1)
+        launch_per_index!(_pair_interaction!, backend, floes, cld(nb, w) * w, nb, ids, first,
+            pairs, collision, ws.forces, ws.n_forces, ws.fuse, consts, Δt, max_overlap;
+            workgroup_size = w)
+    end
+    return
+end
+
+#=
+The workgroup size of the kernel of `_pair_batches!`. Every launch of the kernel has this
+workgroup size and a multiple of it as its number of threads, whatever the number of pairs:
+the threads after the pairs do nothing. Otherwise, batches and retries with different
+numbers of pairs would compile different kernels, which takes PoCL (the CPU backend) about
+10 minutes each for this kernel: KernelAbstractions compiles a kernel without bounds checks
+for a number of threads that is a multiple of the workgroup size and one with them for
+others, and PoCL compiles a kernel again for each workgroup size.
+
+64 is a multiple of the number of threads that GPUs run together (32 or 64), and below the
+largest size that PoCL allowed for this kernel on GitHub CI (224).
+=#
+const _PAIR_WORKGROUP_SIZE = 64
+
+#= The forces of pair `ids[first + k - 1]`, using row k of `collision`, for k in 1:n; nothing
+for larger k, the threads that make the number of threads a multiple of the workgroup size.
+It's a plain function, run for every k by `_pair_batches!`, so that it can be called without
+a kernel in tests. =#
+@inline function _pair_interaction!(floes::FixedWidthFloes, k, n, ids, first, pairs, collision,
+        forces, n_forces, fuse, consts, Δt, max_overlap)
+    k > n && return
+    p = ids[first + k - 1]
+    n, f = @inline floe_floe_interaction!(PairForces(forces, p),
+        CollisionWorkspace(collision, k), floes, pairs[p, 1], pairs[p, 2], consts, Δt,
+        max_overlap)
+    # n is small, so this doesn't need the check (and error) of a conversion to Int32
+    n_forces[p] = n % Int32
+    fuse[p] = f
+    return
+end
+
+# Wait for the kernels and copy the number of forces of each pair to the host
+function _check_pairs!(ws, npairs, backend)
+    KernelAbstractions.synchronize(backend)
+    copyto!(ws.host_n_forces, 1, ws.n_forces, 1, npairs)
+    return
+end
+
+#= Put the pairs that need more room into `ws.retry_ids` and return their number. Only then
+does it allocate, on the host. =#
+function _retry_ids!(ws, npairs)
+    n = view(ws.host_n_forces, 1:npairs)
+    any(==(GOG.CLIP_TOO_SMALL), n) || return 0
+    ids = Int32.(findall(==(GOG.CLIP_TOO_SMALL), n))
+    copyto!(ws.retry_ids, 1, ids, 1, length(ids))
+    return length(ids)
+end
+
+#= The most intersection points per pair that the pairs are given room for. Twice the default
+16 per round, so after 4 rounds, with room for 64 overlap regions per pair. =#
+const _MAX_RETRY_IPOINTS = 256
+
+# The pairs (i, j) with the given result, on the host
+function _pairs_with(ws, pairs, npairs, result)
+    host_pairs = adapt(Array, pairs)
+    return [(Int(host_pairs[p, 1]), Int(host_pairs[p, 2])) for p in 1:npairs
+        if ws.host_n_forces[p] == result]
+end
+
+function _throw_too_small(ws, pairs, npairs, room)
+    failed = _pairs_with(ws, pairs, npairs, GOG.CLIP_TOO_SMALL)
+    throw(ErrorException("$(length(failed)) pairs of floes (i, j) need more room for the \
+        collision forces than $(room[1]) intersection points and $(room[2]) overlap regions \
+        per pair, e.g. $(first(failed, 5))"))
+end
+
+function _throw_failed(ws, pairs, npairs)
+    failed = _pairs_with(ws, pairs, npairs, GOG.CLIP_FAILED)
+    throw(ErrorException("The overlap of $(length(failed)) pairs of floes (i, j) can't be \
+        computed: the clipping failed, or the normal force has no direction, e.g. \
+        $(first(failed, 5))"))
 end
 
 """
