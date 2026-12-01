@@ -1062,9 +1062,10 @@ function find_collision_pairs!(floes::FixedWidthFloes, backend; workspace = noth
     return view(ws.pairs, 1:npairs, 1:2), ws
 end
 
-# The given workspace if it fits the capacity of floes, else a new one
+# The given workspace if it fits the capacity of floes and is on their backend, else a new one
 function _collision_pair_workspace(workspace, floes)
-    if isnothing(workspace) || length(workspace.counts) != capacity(floes)
+    if isnothing(workspace) || length(workspace.counts) != capacity(floes) ||
+            !(workspace.counts isa typeof(floes.num_ghosts))
         return CollisionPairWorkspace(floes)
     end
     return workspace
