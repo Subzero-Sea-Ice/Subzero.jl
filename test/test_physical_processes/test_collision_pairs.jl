@@ -126,6 +126,14 @@ the result for a pair whose circles just touch; none of the test pairs is that c
             @test ws === workspace
             @test _device_pairs(found) == expected
         end
+        # A workspace for floes on another backend is replaced by one on the floes' backend
+        other = backend isa typeof(Subzero.KernelAbstractions.CPU()) ? JLArrays.JLBackend() :
+            Subzero.KernelAbstractions.CPU()
+        other_ws = Subzero.CollisionPairWorkspace(Subzero.adapt(other,
+            Subzero.FixedWidthFloes(cpu)))
+        found, ws = Subzero.find_collision_pairs!(fwf, backend; workspace = other_ws)
+        @test ws.counts isa typeof(fwf.num_ghosts)
+        @test _device_pairs(found) == expected
         # The ghosts added on the device give the same pairs
         dev, _ = Subzero.add_ghosts!(
             Subzero.adapt(backend, Subzero.FixedWidthFloes(floes; capacity = 2length(floes))),
