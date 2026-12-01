@@ -1651,9 +1651,11 @@ It is passed to the kernels as a number.
 _ghost_axis(::PeriodicBoundary{<:Union{East, West}}) = 1
 _ghost_axis(::PeriodicBoundary{<:Union{North, South}}) = 2
 
-# The given workspace if it fits the capacity of floes, else a new one
+#= The given workspace if it fits the capacity of floes and is on their backend, with their
+float type, else a new one. `shifts` is made like `floes.rmax`, so its type is both. =#
 function _ghost_workspace(workspace, floes)
-    if isnothing(workspace) || length(workspace.counts) != capacity(floes)
+    if isnothing(workspace) || length(workspace.counts) != capacity(floes) ||
+            !(workspace.shifts isa typeof(floes.rmax))
         return GhostWorkspace(floes)
     end
     return workspace
