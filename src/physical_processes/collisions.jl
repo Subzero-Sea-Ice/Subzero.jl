@@ -1190,10 +1190,10 @@ row per pair, because the next step needs all of them.
 A pair can need more room than a row has (`GOG.CLIP_TOO_SMALL`): more intersection points,
 overlap regions or forces. The CPU code can't run out of room, as its arrays grow, so such
 pairs are computed again, with twice the room, until they fit. Only these pairs are computed
-again, in a second workspace with as many rows as there are such pairs, so that one unusual
-pair doesn't make every row larger. They are passed to the kernel as a list of pair indices;
-the first pass uses the list `1:max_pairs`, so that both are the same kernel, which is slow to
-compile.
+again, in a second workspace with a row for each such pair, up to the batch size, so that one
+unusual pair doesn't make every row larger. They are passed to the kernel as a list of pair
+indices; the first pass uses the list `1:max_pairs`, so that both are the same kernel, which
+is slow to compile.
 
 A pair whose overlap can't be computed (`GOG.CLIP_FAILED`, see `GOG.intersection!` and
 `calc_normal_force`) is where the CPU code throws an error, so this throws an error too.
@@ -1206,7 +1206,8 @@ there are more pairs than it has room for or a pair needs more room than it has;
 call makes the arrays larger. Fields:
 - `collision`: the scratch memory of the pairs being computed, a `CollisionWorkspace` with
   `batch_size` rows
-- `retry`: the same for the pairs that are computed again with more room, with a row for each
+- `retry`: the same for the pairs that are computed again with more room, with a row for each,
+  up to `batch_size`
 - `forces`: the forces of each pair, a `PairForces`
 - `n_forces`: for each pair, its number of forces, or a negative code (`GOG.CLIP_TOO_SMALL`,
   `GOG.CLIP_FAILED`)
@@ -1276,19 +1277,38 @@ function _resize_forces!(ws::FloeFloeInteractionWorkspace, npairs, n)
 end
 
 #= The workspace to use for `npairs` pairs of `floes`: `workspace`, with more room for pairs
-if needed, or a new one if there is none or it's for floes with another float type or number
-of points =#
+if needed. A new one if there is none, or if it's for another float type, another kind of
+array (another backend), or polygons with fewer points than the floes have. A workspace for
+more points works for fewer, so it is kept when the floes' largest polygon gets smaller. A
+new workspace keeps the old one's batch size and the room per pair that its pairs needed, so
+that they aren't computed again. =#
 function _floe_floe_interaction_workspace(workspace, floes::FixedWidthFloes{FT}, npairs) where FT
-    if isnothing(workspace) || eltype(workspace.forces.force) != FT ||
-            size(workspace.collision.moved, 2) != size(floes.poly, 2)
-        max_pairs = max(4 * capacity(floes), npairs + cld(npairs, 4))
-        return FloeFloeInteractionWorkspace(floes; max_pairs)
+    max_pairs = max(4 * capacity(floes), npairs + cld(npairs, 4))
+    isnothing(workspace) && return FloeFloeInteractionWorkspace(floes; max_pairs)
+    if eltype(workspace.forces.force) != FT ||
+            !(workspace.n_forces isa typeof(floes.num_ghosts)) ||
+            size(workspace.collision.moved, 2) < size(floes.poly, 2)
+        return _remade_workspace(workspace, floes, max(max_pairs, length(workspace.n_forces)))
     end
     if npairs > length(workspace.n_forces)
         # rare: make room for the pairs and 25% more
         _resize_pairs!(workspace, npairs + cld(npairs, 4))
     end
     return workspace
+end
+
+# A new workspace for `floes`, with the batch size and room per pair of `old`
+function _remade_workspace(old::FloeFloeInteractionWorkspace, floes::FixedWidthFloes{FT},
+        max_pairs) where FT
+    max_ipoints, max_regions = _room(old.collision)
+    ws = FloeFloeInteractionWorkspace(floes; batch_size = _nrows(old.collision), max_pairs,
+        max_ipoints, max_regions)
+    retry_ipoints, retry_regions = _room(old.retry)
+    ws.retry = adapt(KernelAbstractions.get_backend(floes.area), CollisionWorkspace(FT, 0,
+        size(floes.poly, 2); max_ipoints = retry_ipoints, max_regions = retry_regions))
+    n = max_forces(old.forces)
+    n > max_forces(ws.forces) && _resize_forces!(ws, 0, n)
+    return ws
 end
 
 """
@@ -1335,10 +1355,14 @@ function floe_floe_interactions!(floes::FixedWidthFloes, pairs, consts, Δt, max
     # rare: compute the pairs that need more room again, with twice the room, until they fit
     room = _room(ws.collision)
     while (nretry = _retry_ids!(ws, npairs)) > 0
-        room = 2 .* room
-        room[1] > _MAX_RETRY_IPOINTS && _throw_too_small(ws, pairs, npairs, room .÷ 2)
-        if _nrows(ws.retry) < nretry || any(_room(ws.retry) .< room)
-            ws.retry = adapt(backend, CollisionWorkspace(eltype(ws.forces.force), nretry,
+        # twice the room of the last pass, and at least what earlier retries needed
+        last_room = room
+        room = max.(2 .* room, _room(ws.retry))
+        room[1] > _MAX_RETRY_IPOINTS && _throw_too_small(ws, pairs, npairs, last_room)
+        # a row for each such pair, in batches of at most the batch size
+        rows = min(nretry, _nrows(ws.collision))
+        if _nrows(ws.retry) < rows || any(_room(ws.retry) .< room)
+            ws.retry = adapt(backend, CollisionWorkspace(eltype(ws.forces.force), rows,
                 size(floes.poly, 2); max_ipoints = room[1], max_regions = room[2]))
         end
         room = _room(ws.retry)
@@ -1373,7 +1397,7 @@ The workgroup size of the kernel of `_pair_batches!`. Every launch of the kernel
 workgroup size and a multiple of it as its number of threads, whatever the number of pairs:
 the threads after the pairs do nothing. Otherwise, batches and retries with different
 numbers of pairs would compile different kernels, which takes PoCL (the CPU backend) about
-18 minutes each for this kernel: KernelAbstractions compiles a kernel without bounds checks
+10 minutes each for this kernel: KernelAbstractions compiles a kernel without bounds checks
 for a number of threads that is a multiple of the workgroup size and one with them for
 others, and PoCL compiles a kernel again for each workgroup size.
 
