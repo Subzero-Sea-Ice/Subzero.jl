@@ -1450,12 +1450,8 @@ function _count_ghosts(floes, axis, min_val, max_val, min_ext, max_ext, backend,
     fill!(workspace.counts, 0)
     launch_per_floe!(_count_ghosts!, backend, floes, workspace.counts, axis, min_val, max_val,
         min_ext, max_ext)
-    # the scan may run on the host's threads, so the kernel must have finished
-    KernelAbstractions.synchronize(backend)
-    AK.accumulate!(+, workspace.offsets, workspace.counts; workspace = workspace.scan)
-    last = length(workspace.offsets)
-    copyto!(workspace.total, 1, workspace.offsets, last, 1)
-    return Int(workspace.total[1])
+    return _scan_total!(workspace.offsets, workspace.counts, workspace.scan, workspace.total,
+        backend)
 end
 
 #=

@@ -61,3 +61,19 @@ function launch_per_floe!(f, backend, floes, args...; workgroup_size = nothing)
     kernel!(f, floes, args, ndrange = floes.n_floes)
     return
 end
+
+#=
+Scan the counts per floe that kernels on `backend` wrote into `counts`, into `offsets`
+(inclusive), with AcceleratedKernels' scratch memory `scan`, and return the last element: the
+total, if the counts after the floes in use are zero. Kernels that add a varying number of
+items per floe (ghosts, collision pairs) count them first, so that each floe gets its rows
+from the scan, and the host gets the total to check that the items fit. The total is copied
+to the host through the buffer `total`, so that this doesn't allocate. This waits for the
+kernels to finish first, because the scan may run on the host's threads.
+=#
+function _scan_total!(offsets, counts, scan, total, backend)
+    KernelAbstractions.synchronize(backend)
+    AK.accumulate!(+, offsets, counts; workspace = scan)
+    copyto!(total, 1, offsets, length(offsets), 1)
+    return Int(total[1])
+end
