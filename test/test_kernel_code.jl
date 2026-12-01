@@ -68,6 +68,18 @@ function _ghosts_run(FT, backend)
         Subzero.remove_ghosts!(ghosted, length(floes), backend)
     end
 end
+# Function that launches every kernel of finding the collision pairs, on floes with ghosts
+function _collision_pairs_run(FT, backend)
+    grid = RegRectilinearGrid(FT; x0 = 0.0, xf = 1e4, y0 = 0.0, yf = 1e4, Δx = 1e3, Δy = 1e3)
+    domain = Domain(; north = PeriodicBoundary(North, FT; grid),
+        south = PeriodicBoundary(South, FT; grid), east = PeriodicBoundary(East, FT; grid),
+        west = PeriodicBoundary(West, FT; grid))
+    floes = _ghost_test_floes(FT)
+    floes.id .= eachindex(floes)
+    Subzero.add_ghosts!(floes, domain)
+    fwf = Subzero.FixedWidthFloes(floes)
+    return () -> Subzero.find_collision_pairs!(fwf, backend)
+end
 
 # Launches the one-way coupling kernel. The type of the east and west boundaries, `ew`, selects
 # the interpolation: B-splines if it's open (north and south are open), gridded if it's periodic
@@ -100,6 +112,9 @@ end
             ew in (OpenBoundary, PeriodicBoundary)
         @test isempty(_not_inlined_calls(_coupling_run(FT, backend, ew)))
     end
+    @testset "find_collision_pairs! with $FT" for FT in (Float64, Float32)
+        @test isempty(_not_inlined_calls(_collision_pairs_run(FT, backend)))
+    end
 end
 
 @testset "Kernels with Float32 floes do no Float64 maths" begin
@@ -109,6 +124,7 @@ end
     for ew in (OpenBoundary, PeriodicBoundary)
         @test isempty(_float64_kernels(_coupling_run(Float32, backend, ew)))
     end
+    @test isempty(_float64_kernels(_collision_pairs_run(Float32, backend)))
     # the check finds Float64 maths: with Float64 floes, every kernel that computes has some
     @test "timestep_floe!" in _float64_kernels(_timestep_run(Float64, backend))
 end
