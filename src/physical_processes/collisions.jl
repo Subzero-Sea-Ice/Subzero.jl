@@ -620,9 +620,9 @@ end
 #=
 The normal forces on the first `n_regions` overlap regions of polygons `p1` and `p2`, which
 are in `ws.regions`. Each region that is large enough gets a force, which is written to row
-`ws.k` of `out` with its point (the region's centroid) and the region's area; its Δl (see
-`calc_normal_force`) is written to `ws.Δl`. Only if the polygons' edges intersect at two or
-more points do the regions get forces.
+`out.k` of `out` with its point (the region's centroid) and the region's area; its Δl (see
+`calc_normal_force`) is written to row `ws.k` of `ws.Δl`. Only if the polygons' edges
+intersect at two or more points do the regions get forces.
 
 Returns the number of forces, or a negative code (see `calc_normal_force`).
 =#
@@ -650,9 +650,10 @@ function calc_elastic_forces!(out::PairForces, ws::CollisionWorkspace, p1::GOG.A
                 force_factor)
             err < 0 && return err
         end
-        out.force[k, n_forces, 1], out.force[k, n_forces, 2] = force
-        out.point[k, n_forces, 1], out.point[k, n_forces, 2] = px, py
-        out.overlap[k, n_forces] = area
+        o = out.k
+        out.force[o, n_forces, 1], out.force[o, n_forces, 2] = force
+        out.point[o, n_forces, 1], out.point[o, n_forces, 2] = px, py
+        out.overlap[o, n_forces] = area
         ws.Δl[k, n_forces] = Δl
     end
     return n_forces
@@ -663,9 +664,11 @@ end
         i, j, consts, Δt, max_overlap)
 
 The collision forces on floe i from floe j: a normal force and friction for each region
-where they overlap enough. They are written to row `ws.k` of `out` (see `PairForces`),
-using row `ws.k` of `ws` (see `CollisionWorkspace`), so that a kernel can compute many pairs
-at once. The `floes` are only read, not modified. `max_overlap` is the fraction of either
+where they overlap enough. They are written to row `out.k` of `out` (see `PairForces`),
+using row `ws.k` of `ws` (see `CollisionWorkspace`) as scratch memory, so that a kernel can
+compute many pairs at once. The rows can differ, e.g. if a kernel reuses the rows of `ws` for
+one batch of pairs after another, while each pair has its own row of `out`. The `floes` are
+only read, not modified. `max_overlap` is the fraction of either
 floe's area that the floes can overlap before they should fuse.
 
 Returns the number of forces n and whether the floes should fuse (then n is 0), or a
@@ -700,14 +703,15 @@ function floe_floe_interaction!(out::PairForces, ws::CollisionWorkspace,
     n = calc_elastic_forces!(out, ws, p1, p2, n_regions, force_factor)
     n < 0 && return n, false
     # Add the friction at each force's point, from the floes' velocities there
+    o = out.k
     for r in 1:n
-        px, py = out.point[k, r, 1], out.point[k, r, 2]
-        nx, ny = out.force[k, r, 1], out.force[k, r, 2]
+        px, py = out.point[o, r, 1], out.point[o, r, 2]
+        nx, ny = out.force[o, r, 1], out.force[o, r, 2]
         iu, iv = _get_velocity(floes, i, px, py)
         ju, jv = _get_velocity(floes, j, px, py)
         fx, fy = _calc_friction_force(iu, iv, ju, jv, nx, ny, ws.Δl[k, r], consts, Δt)
-        out.force[k, r, 1] = nx + fx
-        out.force[k, r, 2] = ny + fy
+        out.force[o, r, 1] = nx + fx
+        out.force[o, r, 2] = ny + fy
     end
     return n, false
 end

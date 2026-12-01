@@ -249,6 +249,42 @@ points, and some steps of the clipping, in Float64.
             GOG.CLIP_TOO_SMALL
     end
 
+    #= The forces go to row `out.k` of the output and the scratch memory is row `ws.k` of the
+    workspace, which can differ: `floe_floe_interactions!` reuses the workspace's rows for
+    batch after batch, while each pair has its own output row. The output starts as NaN, so
+    that a write to another row shows. =#
+    @testset "Output and workspace rows that differ" begin
+        FT = Float64
+        floes = _collision_test_floes(FT)
+        consts, max_overlap = Constants{FT}(), _max_overlap(FT)
+        fwf = Subzero.FixedWidthFloes(floes)
+        pairs = _test_pairs(length(floes))
+        # a pair with several forces, computed with the same row for both
+        ws, out = _buffers(fwf, 1)
+        counts = [first(_pair_run(out, ws, fwf, 1, i, j, consts, max_overlap))
+            for (i, j) in pairs]
+        i, j = pairs[argmax(counts)]
+        n = maximum(counts)
+        @test n > 1
+        _pair_run(out, ws, fwf, 1, i, j, consts, max_overlap)
+        ref, ref_Δl = _device_rows(out, 1, n), ws.Δl[1, 1:n]
+        # output row 3 of 4, workspace row 2 of 3
+        ws, out = _buffers(fwf, 3)
+        out = Subzero.PairForces(FT, 4, size(out.force, 2))
+        foreach(a -> fill!(a, NaN), (out.force, out.point, out.overlap))
+        fill!(ws.Δl, NaN)
+        result = Subzero.floe_floe_interaction!(Subzero.PairForces(out, 3),
+            Subzero.CollisionWorkspace(ws, 2), fwf, i, j, consts, Δt, max_overlap)
+        @test result == (n, false)
+        @test isequal(_device_rows(out, 3, n), ref)
+        @test isequal(ws.Δl[2, 1:n], ref_Δl)
+        # nothing was written to the other rows
+        @test all(isnan, out.force[[1, 2, 4], :, :])
+        @test all(isnan, out.point[[1, 2, 4], :, :])
+        @test all(isnan, out.overlap[[1, 2, 4], :])
+        @test all(isnan, ws.Δl[[1, 3], :])
+    end
+
     # Kernels: one thread per pair, against the same function called on the CPU without a kernel
     function _pair_forces_kernel!(k, floes, pairs, ws, out, results, consts, Δt, max_overlap)
         n, fuse = Subzero.floe_floe_interaction!(Subzero.PairForces(out, k),
