@@ -435,6 +435,14 @@ collide, in a kernel (`floe_floe_interactions!`).
         @test ws.host_n_forces[1:length(n)] == n
         @test Subzero._retry_ids!(ws, length(n)) == 2
         @test Array(ws.retry_ids)[1:2] == [2, 4]
+        # the pairs: the matrix of a view of its first rows as it is, other arrays copied
+        m = Subzero.adapt(backend, Int32[1 2; 3 4; 5 6])
+        @test Subzero._pair_matrix(view(m, 1:2, :)) === m
+        for other in (view(m, 2:3, :), Subzero.adapt(backend, [1 2; 3 4]))
+            got = Subzero._pair_matrix(other)
+            @test got isa typeof(m)
+            @test Array(got) == collect(Subzero.adapt(Array, other))
+        end
     end
 
     #= `floe_floe_interactions!` on each backend, against its per-pair function called on
@@ -443,8 +451,8 @@ collide, in a kernel (`floe_floe_interactions!`).
     batches. Float64 on the CPU backend and the GPUs, Float32 on the GPUs only: POCL takes
     minutes to compile this kernel. JLBackend compiles with POCL too, without reusing
     CPU()'s compile, so it doesn't run it. With Float32, the kernel's maths is checked
-    above, without compiling it. Each call compiles the same kernel, so the pairs are passed
-    as views, like those of `find_collision_pairs!`. =#
+    above, without compiling it. Every call uses the same compiled kernel, also with other
+    types of `Δt` and `pairs`. =#
     _kernel_float_types(backend) =
         backend isa JLArrays.JLBackend ? () :
         backend isa typeof(Subzero.KernelAbstractions.CPU()) ? (Float64,) : (Float64, Float32)
@@ -461,11 +469,14 @@ collide, in a kernel (`floe_floe_interactions!`).
             ref_n, ref_fuse, ref_forces = _host_interactions(fwf, _pair_matrix(cpu_pairs),
                 consts, max_overlap)
             @test all(>=(0), ref_n)
-            # The same results with a workspace for more points, which is kept
+            #= The same results with a workspace for more points, which is kept, with Δt as a
+            float and with the pairs as a matrix of their own, which the kernel gets in the
+            same types as above (so these don't compile it again) =#
             if !isnothing(previous)
                 @test size(previous.collision.moved, 2) > size(fwf.poly, 2)
-                results, ws = Subzero.floe_floe_interactions!(dev, pairs, consts, Δt,
-                    max_overlap, backend; workspace = previous)
+                own_pairs = Subzero.adapt(backend, _pair_matrix(cpu_pairs))
+                results, ws = Subzero.floe_floe_interactions!(dev, own_pairs, consts,
+                    Float64(Δt), max_overlap, backend; workspace = previous)
                 @test ws === previous
                 n = collect(Subzero.adapt(Array, results.n_forces))
                 forces = Subzero.adapt(Array, results.forces)
