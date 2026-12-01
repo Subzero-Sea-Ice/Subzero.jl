@@ -53,12 +53,24 @@ The kernel runs asynchronously: call `KernelAbstractions.synchronize(backend)` b
 ##  _Returns_
 - Nothing. `f` updates `floes` in-place.
 """
-function launch_per_floe!(f, backend, floes, args...; workgroup_size = nothing)
+launch_per_floe!(f, backend, floes, args...; workgroup_size = nothing) =
+    launch_per_index!(f, backend, floes, floes.n_floes, args...; workgroup_size)
+
+"""
+    launch_per_index!(f, backend, floes, n, args...; workgroup_size = nothing)
+
+Calls `f(floes, k, args...)` for every `k` in `1:n`, as a kernel on `backend`, like
+[`launch_per_floe!`](@ref) but for work that isn't one per floe, such as one per pair of
+floes that may collide. `k` is then not a floe: `f` gets the floes and the other arrays it
+needs to find out what `k` refers to, e.g. a list of pairs as one of `args`. See
+`launch_per_floe!` for the arguments and for waiting for the kernel.
+"""
+function launch_per_index!(f, backend, floes, n, args...; workgroup_size = nothing)
     # Some GPU backends can't launch a kernel without threads
-    floes.n_floes == 0 && return
+    n == 0 && return
     kernel! = isnothing(workgroup_size) ? per_floe_kernel!(backend) :
         per_floe_kernel!(backend, workgroup_size)
-    kernel!(f, floes, args, ndrange = floes.n_floes)
+    kernel!(f, floes, args, ndrange = n)
     return
 end
 
