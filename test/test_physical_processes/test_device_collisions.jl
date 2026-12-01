@@ -387,19 +387,72 @@ collide, in a kernel (`floe_floe_interactions!`).
             Subzero.KernelAbstractions.CPU()))
     end
 
-    #= `floe_floe_interactions!` on each backend, against its per-pair function called on the
-    CPU without a kernel: in batches smaller than the number of pairs, and with so little room
-    per pair that most pairs are computed again with more room. Float64 on the CPU backend and
-    the GPUs, Float32 on the GPUs only: POCL takes minutes to compile this kernel. JLBackend
-    compiles with POCL too, without reusing CPU()'s compile, so it doesn't run it. With
-    Float32, the kernel's maths is checked above, without compiling it. Each call compiles the
-    same kernel, so the pairs are passed as views, like those of `find_collision_pairs!`. =#
+    #= The host code of `floe_floe_interactions!` on each backend's arrays, without launching
+    the kernel, which JLBackend doesn't compile (see below): so that GPU arrays are tested on CI
+    too, where JLArrays refuses what GPU arrays can't do, such as indexing single elements. =#
+    @testset "Workspace of floe_floe_interactions! on $backend" for backend in test_backends()
+        FT = Float64
+        few = Subzero.adapt(backend, Subzero.FixedWidthFloes(_ghost_test_floes(FT)[1:20]))
+        many = Subzero.adapt(backend, Subzero.FixedWidthFloes(_collision_test_floes(FT)[1:4]))
+        @test size(few.poly, 2) < size(many.poly, 2)
+        ws = Subzero.FloeFloeInteractionWorkspace(many; batch_size = 8, max_pairs = 10)
+        @test ws.n_forces isa typeof(many.num_ghosts)
+        @test Array(ws.ids) == 1:10
+        # more room for forces keeps those of the first pairs
+        f = rand(FT, size(ws.forces.force))
+        copyto!(ws.forces.force, f)
+        Subzero._resize_forces!(ws, 5, 8)
+        @test Subzero.max_forces(ws.forces) == 8
+        @test Array(ws.forces.force)[1:5, 1:4, :] == f[1:5, :, :]
+        # more pairs than room: the same workspace, with room for 25% more
+        @test Subzero._floe_floe_interaction_workspace(ws, many, 100) === ws
+        @test length(ws.n_forces) == 125
+        @test Array(ws.ids) == 1:125
+        # floes with fewer points: the same workspace
+        @test Subzero._floe_floe_interaction_workspace(ws, few, 10) === ws
+        # floes with more points: a new one, with the batch size and room of the old one
+        old = Subzero.FloeFloeInteractionWorkspace(few; batch_size = 8, max_ipoints = 32,
+            max_regions = 6)
+        Subzero._resize_forces!(old, 0, 9)
+        new = Subzero._floe_floe_interaction_workspace(old, many, 10)
+        @test new !== old
+        @test size(new.collision.moved, 2) == size(many.poly, 2)
+        @test Subzero._nrows(new.collision) == 8
+        @test Subzero._room(new.collision) == (32, 6)
+        @test Subzero._room(new.retry) == (64, 12)
+        @test Subzero.max_forces(new.forces) == 9
+        # floes on another backend: a new one on theirs
+        host = Subzero.FixedWidthFloes(_ghost_test_floes(FT)[1:20])
+        other = backend isa typeof(Subzero.KernelAbstractions.CPU()) ? Subzero.adapt(
+            JLArrays.JLBackend(), host) : host
+        moved = Subzero._floe_floe_interaction_workspace(ws, other, 10)
+        @test moved.n_forces isa typeof(other.num_ghosts)
+        @test Subzero._nrows(moved.collision) == 8
+        # the numbers of forces to the host, and the pairs that need more room to the device
+        n = Int32[0, GOG.CLIP_TOO_SMALL, 2, GOG.CLIP_TOO_SMALL, GOG.CLIP_FAILED]
+        copyto!(ws.n_forces, 1, n, 1, length(n))
+        Subzero._check_pairs!(ws, length(n), backend)
+        @test ws.host_n_forces[1:length(n)] == n
+        @test Subzero._retry_ids!(ws, length(n)) == 2
+        @test Array(ws.retry_ids)[1:2] == [2, 4]
+    end
+
+    #= `floe_floe_interactions!` on each backend, against its per-pair function called on
+    the CPU without a kernel: in batches smaller than the number of pairs, and with so
+    little room per pair that most pairs are computed again with more room, also in small
+    batches. Float64 on the CPU backend and the GPUs, Float32 on the GPUs only: POCL takes
+    minutes to compile this kernel. JLBackend compiles with POCL too, without reusing
+    CPU()'s compile, so it doesn't run it. With Float32, the kernel's maths is checked
+    above, without compiling it. Each call compiles the same kernel, so the pairs are passed
+    as views, like those of `find_collision_pairs!`. =#
     _kernel_float_types(backend) =
         backend isa JLArrays.JLBackend ? () :
         backend isa typeof(Subzero.KernelAbstractions.CPU()) ? (Float64,) : (Float64, Float32)
     @testset "floe_floe_interactions! on $backend with $FT" for backend in test_backends(),
             FT in _kernel_float_types(backend)
         consts, max_overlap = Constants{FT}(), _max_overlap(FT)
+        # the workspace of the floes with real shapes, which have more points than the others
+        previous = nothing
         for (floes, cpu_pairs) in _interaction_test_cases(FT)
             fwf = Subzero.FixedWidthFloes(floes)
             dev = Subzero.adapt(backend, fwf)
@@ -408,7 +461,20 @@ collide, in a kernel (`floe_floe_interactions!`).
             ref_n, ref_fuse, ref_forces = _host_interactions(fwf, _pair_matrix(cpu_pairs),
                 consts, max_overlap)
             @test all(>=(0), ref_n)
-            for (batch_size, max_ipoints, max_regions) in ((7, 64, 8), (1024, 2, 1))
+            # The same results with a workspace for more points, which is kept
+            if !isnothing(previous)
+                @test size(previous.collision.moved, 2) > size(fwf.poly, 2)
+                results, ws = Subzero.floe_floe_interactions!(dev, pairs, consts, Δt,
+                    max_overlap, backend; workspace = previous)
+                @test ws === previous
+                n = collect(Subzero.adapt(Array, results.n_forces))
+                forces = Subzero.adapt(Array, results.forces)
+                @test n == ref_n
+                @test collect(Subzero.adapt(Array, results.fuse)) == ref_fuse
+                @test isempty([p for p in eachindex(n) if !isequal(
+                    _device_rows(forces, p, n[p]), _device_rows(ref_forces, p, n[p]))])
+            end
+            for (batch_size, max_ipoints, max_regions) in ((7, 64, 8), (1024, 2, 1), (7, 2, 1))
                 workspace = Subzero.FloeFloeInteractionWorkspace(dev; batch_size, max_ipoints,
                     max_regions)
                 # twice, so that the second call reuses the workspace that the first returned
@@ -426,6 +492,9 @@ collide, in a kernel (`floe_floe_interactions!`).
                 end
                 # with little room, pairs were computed again and needed room for more forces
                 max_regions == 1 && @test Subzero.max_forces(workspace.forces) > 1
+                # the pairs computed again are in batches too
+                @test Subzero._nrows(workspace.retry) <= batch_size
+                previous = workspace
             end
         end
         #= Pairs that can't be computed: the floes above with the synthetic polygons, among
