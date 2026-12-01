@@ -576,8 +576,14 @@ the clipping failed or the direction is NaN.
 
 TODO: the direction is reversed once for each region of the overlap after the move that
 intersects `region` and is larger, so two such regions cancel each other out.
+
+It's `@noinline` because of what looks like a compiler bug on AMD GPUs (see
+`GOG.intersection!`): the kernel of `floe_floe_interactions!` with Float64 floes threw a GPU
+kernel exception with several threads per workgroup, and gave the right results with one.
+Making this function, `calc_elastic_forces!`, `GOG.intersection_points!` or `GOG.intersects`
+`@noinline` each fixed it.
 =#
-function calc_normal_force(ws::CollisionWorkspace, p1::GOG.ArrayPolygon,
+@noinline function calc_normal_force(ws::CollisionWorkspace, p1::GOG.ArrayPolygon,
         p2::GOG.ArrayPolygon, region::GOG.ArrayPolygon, area, n_ipoints,
         force_factor::FT) where FT
     k = ws.k
