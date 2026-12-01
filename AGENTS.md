@@ -80,8 +80,9 @@ over if/else flags.
   (`add_ghosts!` and `remove_ghosts!` for `FixedWidthFloes`, in `collisions.jl`) is
   ported too, but `timestep_sim!` doesn't use it yet. Neither does it use the parts of
   `timestep_collisions!` that are ported so far: finding the pairs of floes that may
-  collide (`find_collision_pairs!`) and the forces between two floes
-  (`floe_floe_interaction!` for `FixedWidthFloes`). The backend comes from
+  collide (`find_collision_pairs!`), the forces between two floes
+  (`floe_floe_interaction!` for `FixedWidthFloes`), and the forces of every pair, in
+  batches (`floe_floe_interactions!`). The backend comes from
   `Simulation(; backend)` (default `CPU()`), and the same kernels run on the CPU.
 - The goal is to run on any GPU that KernelAbstractions supports (NVIDIA, AMD, Apple,
   Intel), not just CUDA. Subzero doesn't depend on any GPU package: users load one
