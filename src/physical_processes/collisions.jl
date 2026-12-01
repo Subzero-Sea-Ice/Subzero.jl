@@ -1335,8 +1335,10 @@ normal force has no direction (see `_many_intersect_normal_force`).
 
 ## _Positional arguments_
 - `floes::FixedWidthFloes`: the floes, on `backend`
-- `pairs::AbstractMatrix{Int32}`: the pairs of floes, one per row, on `backend`
-- `consts::Constants`: physical constants
+- `pairs::AbstractMatrix{<:Integer}`: the pairs of floes, one per row, on `backend`. Those
+    from `find_collision_pairs!` are used as they are; other arrays are copied, so that every
+    call uses the same compiled kernel
+- `consts::Constants`: physical constants, with the floes' float type
 - `Δt`: the timestep, in seconds
 - `max_overlap`: the fraction of either floe's area that two floes can overlap before they
     should fuse (`floe_floe_max_overlap` of the `CollisionSettings`)
@@ -1349,7 +1351,11 @@ function floe_floe_interactions!(floes::FixedWidthFloes, pairs, consts, Δt, max
     results = (; forces = ws.forces, n_forces = view(ws.n_forces, 1:npairs),
         fuse = view(ws.fuse, 1:npairs))
     npairs == 0 && return results, ws
-    args = (pairs, consts, Δt, max_overlap, backend)
+    #= The kernel is compiled for the types of its arguments, which takes minutes, so these are
+    always of the same types: the floes' float type, and the matrix that the pairs are in.
+    FT(Δt) gives the same results as an integer Δt, which the friction converts to FT. =#
+    FT = eltype(floes.area)
+    args = (_pair_matrix(pairs), consts, FT(Δt), FT(max_overlap), backend)
     _pair_batches!(ws, ws.collision, ws.ids, npairs, floes, args...)
     _check_pairs!(ws, npairs, backend)
     # rare: compute the pairs that need more room again, with twice the room, until they fit
@@ -1375,6 +1381,23 @@ function floe_floe_interactions!(floes::FixedWidthFloes, pairs, consts, Δt, max
     results = (; forces = ws.forces, n_forces = view(ws.n_forces, 1:npairs),
         fuse = view(ws.fuse, 1:npairs))
     return results, ws
+end
+
+#= The pairs as an `Int32` matrix whose first rows they are, of the type that the pairs of
+`find_collision_pairs!` are in: the matrix that they're a view of, or else a copy (which
+allocates, but only for pairs that don't come from `find_collision_pairs!`). =#
+_pair_matrix(pairs::AbstractMatrix{Int32}) = pairs
+_pair_matrix(pairs::AbstractMatrix) = _copy_pairs(pairs)
+function _pair_matrix(pairs::SubArray{Int32, 2, <:AbstractMatrix})
+    rows, cols = parentindices(pairs)
+    p = parent(pairs)
+    rows isa AbstractUnitRange && first(rows) == 1 && cols == axes(p, 2) == 1:2 && return p
+    return _copy_pairs(pairs)
+end
+function _copy_pairs(pairs)
+    m = similar(pairs, Int32, size(pairs))
+    m .= pairs
+    return m
 end
 
 #= Compute the pairs `ids[1:n]` in batches of the rows of `collision`. Kernels on the same
