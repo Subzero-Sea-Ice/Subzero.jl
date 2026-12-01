@@ -135,6 +135,7 @@ floe_domain_interaction!
 floe_domain_element_interaction!
 update_boundaries!
 add_ghosts!
+find_collision_pairs!
 ```
 
 ### Coupling Methods
