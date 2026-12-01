@@ -189,6 +189,7 @@ calc_strain!
 ### Kernel Methods
 ```@docs
 launch_per_floe!
+launch_per_index!
 per_floe_kernel!
 ```
 
