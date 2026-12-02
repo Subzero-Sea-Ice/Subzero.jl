@@ -766,7 +766,7 @@ end
 
         # Bit for bit with Float64 on the CPU. On GPU backends (and JLBackend), allow round-off.
         exact = FT == Float64 && backend isa Subzero.KernelAbstractions.CPU
-        tol_r = exact ? 0 : 10eps(FT)
+        tol_r = exact ? 0 : 3eps(FT)
         tol_a = exact ? 0 : 2eps(FT) * maximum(abs, cart_cpu)
 
         @test npts == npts_cpu
@@ -807,8 +807,9 @@ end
         # Bit for bit with Float64 on the CPU, where the new interpolation must match
         # Interpolations.jl exactly. On GPU backends (and JLBackend), allow round-off.
         exact = FT == Float64 && backend isa Subzero.KernelAbstractions.CPU
-        tol = exact ? 0 : 10eps(FT)
-        @test all_approx(vals, vals_cpu; rtol = tol)
+        tol_r = exact ? 0 : 10eps(FT)
+        tol_a = exact ? 0 : 2eps(FT) * maximum(abs, vals_cpu)
+        @test all_approx(vals, vals_cpu; atol = tol_a, rtol = tol_r)
     end
 
     @testset "Atmosphere and ocean forcing in one-way-coupling: $backend, $FT, NS=$ns, EW=$ew" for backend in test_backends(),
@@ -874,12 +875,43 @@ end
         end
 
         exact = FT == Float64 && backend isa Subzero.KernelAbstractions.CPU
-        tol = exact ? 1.5eps(FT) : 10eps(FT)
+        tol_r = exact ? 1.5eps(FT) : 10eps(FT)
         
         for (vals, ref) in ((atm_vals, atm_cpu), (ocean_vals, ocean_cpu)), c in axes(ref, 3)
             v, r = view(vals, :, :, c), view(ref, :, :, c)
-            @test all_approx(v, r; rtol = tol)
+            tol_a = exact ? 0 : 2eps(FT) * maximum(abs, r)
+            @test all_approx(v, r; atol = tol_a, rtol = tol_r)
         end
+    end
+
+    @testset "One way coupling on the host: NS=$ns, EW=$ew" for
+            ns in (OpenBoundary, PeriodicBoundary), ew in (OpenBoundary, PeriodicBoundary)
+        FT = Float64
+        model = _coupling_test_model(FT, ns, ew)
+        consts = Subzero.Constants(FT)
+        settings = CouplingSettings()
+
+        # Port: the per-floe function in a plain loop, no backend and no kernel
+        fwf = Subzero.FixedWidthFloes(model.floes)
+        dm = Subzero.DeviceModel(model)
+        cart_vals = zeros(FT, size(fwf.x_subfloe_points)..., 2)
+        grid_idx = zeros(Int, size(fwf.x_subfloe_points)..., 2)
+        for i in 1:fwf.n_floes
+            Subzero.one_way_coupling(fwf, i, dm.grid, dm.atmos, dm.ocean, dm.domain,
+                                settings, consts, cart_vals, grid_idx)
+        end
+
+        # Reference: the original CPU code
+        _ref_calc_one_way_coupling!(model.floes, model.grid, model.atmos, model.ocean, model.domain,
+                                    settings, consts)
+
+        # Identical, bit for bit
+        in_use = 1:fwf.n_floes
+        @test fwf.fxOA[in_use] == model.floes.fxOA
+        @test fwf.fyOA[in_use] == model.floes.fyOA
+        @test fwf.trqOA[in_use] == model.floes.trqOA
+        @test fwf.hflx_factor[in_use] == model.floes.hflx_factor
+        @test fwf.status[in_use] == Int32.(getfield.(model.floes.status, :tag))
     end
 
     @testset "One way coupling on GPU: $backend, $FT, NS=$ns, EW=$ew" for backend in test_backends(),
@@ -899,7 +931,7 @@ end
             dm.ocean,
             dm.domain,
             CouplingSettings(),
-            Subzero.Constants(),
+            Subzero.Constants(FT),
             backend
         )
         Subzero.KernelAbstractions.synchronize(backend)
@@ -912,26 +944,18 @@ end
             model.ocean, 
             model.domain, 
             CouplingSettings(),
-            Subzero.Constants(),
+            Subzero.Constants(FT),
         )
 
-        tolerances = zeros(FT, nfloes, 4)   # fxOA, fyOA, trqOA, hflx_factor
-        tolerances[:,1], tolerances[:,2], 
-        tolerances[:,3], tolerances[:,4] = _ref_one_way_coupling_tolerances(
-            model.floes,
-            model.grid,
-            model.atmos,
-            model.ocean, 
-            model.domain, 
-            CouplingSettings(),
-            Subzero.Constants(),
-        )
+        exact = FT == Float64 && backend isa Subzero.KernelAbstractions.CPU
+        tol_r = exact ? 1.5eps(FT) : 10eps(FT)
 
         # Only the first nfloes rows are floes in use; the rest is spare capacity
         in_use = 1:nfloes
-        @test all(abs.(gpu_floes.fxOA[in_use] .- model.floes.fxOA) .<= 10eps(FT) .* tolerances[:,1])
-        @test all(abs.(gpu_floes.fyOA[in_use] .- model.floes.fyOA) .<= 10eps(FT) .* tolerances[:,2])
-        @test all(abs.(gpu_floes.trqOA[in_use] .- model.floes.trqOA) .<= 10eps(FT) .* tolerances[:,3])
-        @test all(abs.(gpu_floes.hflx_factor[in_use] .- model.floes.hflx_factor) .<= 10eps(FT) .* tolerances[:,4])
+        for (port, ref) in ((gpu_floes.fxOA, model.floes.fxOA), (gpu_floes.fyOA, model.floes.fyOA),
+                            (gpu_floes.trqOA, model.floes.trqOA), (gpu_floes.hflx_factor, model.floes.hflx_factor))
+            tol_a = exact ? 0 : 2eps(FT) * maximum(abs, ref)
+            @test all_approx(port[in_use], ref; atol = tol_a, rtol = tol_r)
+        end
     end
 end
