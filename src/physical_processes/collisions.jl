@@ -1487,7 +1487,9 @@ function _interactions!(ws, floes::FixedWidthFloes{FT}, contacts, walls, consts,
         # a row for each such contact, in batches of at most the batch size
         rows = min(nretry, _nrows(ws.collision))
         if _nrows(ws.retry) < rows || any(_room(ws.retry) .< room)
-            ws.retry = adapt(backend, CollisionWorkspace(FT, rows, size(floes.poly, 2);
+            # as wide as `ws.collision`, which may be wider than these floes need
+            width = size(ws.collision.moved, 2)
+            ws.retry = adapt(backend, CollisionWorkspace(FT, rows, width;
                 max_ipoints = room[1], max_regions = room[2]))
         end
         room = _room(ws.retry)
