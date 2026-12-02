@@ -48,9 +48,14 @@ Note:
     Points can be outside of the grid, so index can be less than 1 or greater
     than the number of grid lines in a given direction.
 =#
-function find_center_cell_index(xp, yp, grid::Union{RegRectilinearGrid, DeviceRegRectilinearGrid})
-    xidx = floor(Int, (xp - grid.x0)/(grid.Δx) + 0.5) + 1
-    yidx = floor(Int, (yp - grid.y0)/(grid.Δy) + 0.5) + 1
+function find_center_cell_index(
+    xp,
+    yp,
+    grid::Union{RegRectilinearGrid{FT}, DeviceRegRectilinearGrid{FT}},
+) where FT
+    # FT(0.5), not 0.5: a Float64 literal would turn Float32 maths into Float64
+    xidx = floor(Int, (xp - grid.x0)/(grid.Δx) + FT(0.5)) + 1
+    yidx = floor(Int, (yp - grid.y0)/(grid.Δy) + FT(0.5)) + 1
     return xidx, yidx
 end
 
