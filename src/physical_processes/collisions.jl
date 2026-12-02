@@ -1259,7 +1259,9 @@ A contact whose overlap can't be computed (`GOG.CLIP_FAILED`, see `GOG.intersect
 
 #=
 The scratch memory of the contacts being computed, which `CollisionForceWorkspace`s can share,
-because only one call computes at a time (kernels on the same backend run in order):
+because only one call computes at a time: kernels launched from the same task on the same
+backend run in order. Not from different tasks, which CUDA.jl and AMDGPU.jl give a stream each:
+calls from tasks that run at the same time need scratch memory of their own.
 - `collision`: a `CollisionWorkspace` with a row for each contact of a batch
 - `retry`: the same for the contacts that are computed again with more room, with a row for
   each, up to the batch size
@@ -1288,8 +1290,10 @@ contacts than it has room for or a contact needs more room than it has; then the
 the arrays larger. Use one for the pairs and another for the walls, because each call
 overwrites the results, but let them share the scratch memory, which is most of the memory
 (16 to 90 MB for the default 1,024 rows, depending on the floes' number of points): make the
-second with `scratch = first.scratch`. Then `batch_size`, `max_ipoints` and `max_regions` are
-those of the scratch memory. Fields:
+second with `scratch = first.scratch`, in the same task (see `CollisionScratch`). Then
+`batch_size`, `max_ipoints` and `max_regions` are those of the scratch memory. The default
+`max_contacts` is for pairs; floes touch walls only along the domain's edges, so for walls
+`max_contacts = capacity(floes)` is plenty. Fields:
 - `scratch`: the scratch memory of the contacts being computed, a `CollisionScratch` with
   `batch_size` rows
 - `forces`: the forces of each contact, a `PairForces`
@@ -1374,14 +1378,16 @@ function _resize_forces!(ws::CollisionForceWorkspace, ncontacts, n)
 end
 
 #= The workspace to use for `ncontacts` contacts of `floes`: `workspace`, with more room for
-contacts if needed. A new one if there is none, or if it's for another float type or another
-kind of array (another backend). If the floes' polygons have more points than its scratch
-memory has room for, the scratch memory is made wider, for every workspace that shares it. A
+contacts if needed. A new one, with room for `per_floe` contacts per floe, if there is none,
+or if it's for another float type or another kind of array (another backend). If the floes'
+polygons have more points than its scratch memory has room for, the scratch memory is made
+wider, for every workspace that shares it. A
 workspace for more points works for fewer, so it is kept when the floes' largest polygon gets
 smaller. A new workspace or scratch memory keeps the old one's batch size and the room per
 contact that its contacts needed, so that they aren't computed again. =#
-function _collision_force_workspace(workspace, floes::FixedWidthFloes{FT}, ncontacts) where FT
-    max_contacts = max(4 * capacity(floes), ncontacts + cld(ncontacts, 4))
+function _collision_force_workspace(workspace, floes::FixedWidthFloes{FT}, ncontacts,
+        per_floe) where FT
+    max_contacts = max(per_floe * capacity(floes), ncontacts + cld(ncontacts, 4))
     isnothing(workspace) && return CollisionForceWorkspace(floes; max_contacts)
     if eltype(workspace.forces.force) != FT ||
             !(workspace.n_forces isa typeof(floes.num_ghosts))
@@ -1459,7 +1465,7 @@ normal force has no direction (see `_many_intersect_normal_force`).
 function floe_floe_interactions!(floes::FixedWidthFloes{FT}, pairs, consts, Δt, max_overlap,
         backend; workspace = nothing) where FT
     npairs = size(pairs, 1)
-    ws = _collision_force_workspace(workspace, floes, npairs)
+    ws = _collision_force_workspace(workspace, floes, npairs, 4)
     npairs > 0 && _interactions!(ws, floes, pairs, _no_walls(FT), consts, Δt, max_overlap,
         backend, "pairs of floes (i, j)")
     results = (; forces = ws.forces, n_forces = view(ws.n_forces, 1:npairs),
@@ -1484,8 +1490,10 @@ throws an `ArgumentError`.
 Returns the results and the workspace that holds them, as `floe_floe_interactions!`, but with
 `remove` in place of `fuse`. Use another workspace than for the pairs of floes, as each call
 overwrites the results in its workspace, but one that shares its scratch memory, which is
-most of a workspace's memory: `CollisionForceWorkspace(floes; scratch = pair_ws.scratch)`.
-Throws an error if the overlap of a floe and a wall can't be computed.
+most of a workspace's memory: `CollisionForceWorkspace(floes; max_contacts =
+capacity(floes), scratch = pair_ws.scratch)`. Only share it between calls from the same task:
+calls from tasks that run at the same time can run their kernels at the same time, on
+different streams. Throws an error if the overlap of a floe and a wall can't be computed.
 
 ## _Positional arguments_
 - `floes::FixedWidthFloes`: the floes, on `backend`
@@ -1501,7 +1509,8 @@ function floe_domain_interactions!(floes::FixedWidthFloes{FT}, contacts, domain:
         consts, Δt, max_overlap, backend; workspace = nothing) where FT
     walls = _walls(domain, FT)
     ncontacts = size(contacts, 1)
-    ws = _collision_force_workspace(workspace, floes, ncontacts)
+    # floes touch walls only along the domain's edges: room for one contact per floe is plenty
+    ws = _collision_force_workspace(workspace, floes, ncontacts, 1)
     if ncontacts > 0
         copyto!(ws.walls, _wall_coords(domain, FT))
         _interactions!(ws, floes, contacts, walls, consts, Δt, max_overlap, backend,

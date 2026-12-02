@@ -285,7 +285,8 @@ each floe: bit for bit with Float64 floes.
             max_overlap, backend)
         wall_ref = Subzero.adapt(Array, wall_ref)
         pair_ws = Subzero.CollisionForceWorkspace(dev; batch_size = 16)
-        wall_ws = Subzero.CollisionForceWorkspace(dev; scratch = pair_ws.scratch)
+        wall_ws = Subzero.CollisionForceWorkspace(dev; max_contacts = Subzero.capacity(dev),
+            scratch = pair_ws.scratch)
         pair_results, pair_ws = Subzero.floe_floe_interactions!(dev, pairs, consts, Δt,
             FT(CollisionSettings().floe_floe_max_overlap), backend; workspace = pair_ws)
         wall_results, wall_ws = Subzero.floe_domain_interactions!(dev, contacts, domain,
@@ -304,6 +305,11 @@ each floe: bit for bit with Float64 floes.
             consts, Δt, max_overlap, backend)
         @test isempty(results.n_forces) && isempty(results.remove)
         @test ws isa Subzero.CollisionForceWorkspace
+        # a new workspace for walls has room for one contact per floe, and for pairs for four
+        @test length(ws.n_forces) == Subzero.capacity(dev)
+        _, ws = Subzero.floe_floe_interactions!(dev, view(pairs, 1:0, :), consts, Δt,
+            FT(CollisionSettings().floe_floe_max_overlap), backend)
+        @test length(ws.n_forces) == 4 * Subzero.capacity(dev)
         #= A floe and a wall whose overlap can't be computed: a narrow floe across the north
         wall, from inside the domain to beyond the wall's far side, so that the normal force
         has no direction (see the bar across a floe in `test_device_collisions.jl`). With a
