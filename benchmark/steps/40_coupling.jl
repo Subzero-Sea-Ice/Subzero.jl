@@ -27,7 +27,7 @@ register_step!(;
         dev_model = adapt(backend, Subzero.DeviceModel(model))
 
         trial = @bench(begin
-                Subzero.timestep_coupling!($dev_floes, $dev_model, $model, $(input_Δt()),
+                Subzero.timestep_coupling!($dev_floes, $dev_model, $(input_Δt()),
                     $consts, $settings, $fs, $backend)
                 KernelAbstractions.synchronize($backend)
             end)
@@ -47,7 +47,7 @@ register_step!(;
         model = make_model(floes, n)
         dev_floes = adapt(backend, Subzero.FixedWidthFloes(floes))
         dev_model = adapt(backend, Subzero.DeviceModel(model))
-        Subzero.timestep_coupling!(dev_floes, dev_model, model, input_Δt(), input_constants(floes),
+        Subzero.timestep_coupling!(dev_floes, dev_model, input_Δt(), input_constants(floes),
             CouplingSettings(), input_floe_settings(model.grid), backend)
         KernelAbstractions.synchronize(backend)
         Subzero.update_floes!(floes, adapt(Array, dev_floes))
