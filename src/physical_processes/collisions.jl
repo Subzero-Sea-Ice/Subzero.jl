@@ -1238,20 +1238,20 @@ PoCL (the CPU backend) another 10 minutes to compile.
 A contact's thread needs scratch memory for the clipping while it runs: a row of a
 `CollisionWorkspace`, which is 16 to 90 KiB, depending on the floes' number of points. A row
 for every contact would need memory in proportion to the number of contacts, about 1 to 5 GB
-for 55,000 pairs (40,000 floes). So the workspace has a fixed number of rows, and the
+for 55,000 pairs (40,000 floes). So the scratch memory has a fixed number of rows, and the
 contacts are computed in batches of that size, one kernel launch per batch, which reuse the
-rows. Kernels on the same backend run in order, so a batch doesn't start before the previous
-one has finished with the rows. The results (the forces, their number, and a flag: whether
-the floes should fuse, or the floe should be removed) are small and have a row per contact,
-because the next step needs all of them.
+rows. Kernels launched from the same task run in order, so a batch doesn't start before the
+previous one has finished with the rows. The results (the forces, their number, and a flag:
+whether the floes should fuse, or the floe should be removed) are small and have a row per
+contact, because the next step needs all of them.
 
 A contact can need more room than a row has (`GOG.CLIP_TOO_SMALL`): more intersection points,
 overlap regions or forces. The CPU code can't run out of room, as its arrays grow, so such
 contacts are computed again, with twice the room, until they fit. Only these contacts are
-computed again, in a second workspace with a row for each such contact, up to the batch size,
-so that one unusual contact doesn't make every row larger. They are passed to the kernel as a
-list of contact indices; the first pass uses the list `1:max_contacts`, so that both are the
-same kernel.
+computed again, in the scratch memory for retries (`retry` of the `CollisionScratch`), with a
+row for each such contact, up to the batch size, so that one unusual contact doesn't make
+every row larger. They are passed to the kernel as a list of contact indices; the first pass
+uses the list `1:max_contacts`, so that both are the same kernel.
 
 A contact whose overlap can't be computed (`GOG.CLIP_FAILED`, see `GOG.intersection!` and
 `calc_normal_force`) is where the CPU code throws an error, so this throws an error too.
@@ -1484,16 +1484,15 @@ whether the floe should be removed: because it overlaps the wall too much, or ov
 `OpenBoundary` at all. `contacts` are those that [`find_wall_contacts!`](@ref) returns, an
 `n × 2` array on the device. With those contacts, these are the forces from the walls that
 `timestep_collisions!` computes (in `floe_domain_interaction!`) before it adds them to the
-floes. Moving boundaries and topography aren't ported to the device yet: a domain with them
-throws an `ArgumentError`.
+floes.
 
-Returns the results and the workspace that holds them, as `floe_floe_interactions!`, but with
-`remove` in place of `fuse`. Use another workspace than for the pairs of floes, as each call
-overwrites the results in its workspace, but one that shares its scratch memory, which is
-most of a workspace's memory: `CollisionForceWorkspace(floes; max_contacts =
-capacity(floes), scratch = pair_ws.scratch)`. Only share it between calls from the same task:
-calls from tasks that run at the same time can run their kernels at the same time, on
-different streams. Throws an error if the overlap of a floe and a wall can't be computed.
+Returns the results and the workspace that holds them, as `floe_floe_interactions!`, with
+`remove` in place of `fuse`: whether the floe should be removed. Use a workspace other than
+the pairs', because each call overwrites its results; it can share their scratch memory
+(see `CollisionForceWorkspace`).
+
+Throws an `ArgumentError` for a domain with moving boundaries or topography, which aren't
+ported to the device yet, and an error if the overlap of a floe and a wall can't be computed.
 
 ## _Positional arguments_
 - `floes::FixedWidthFloes`: the floes, on `backend`
@@ -1742,9 +1741,9 @@ end
     find_wall_contacts!(floes::FixedWidthFloes, domain, backend; workspace = nothing)
 
 Find the floes `i` that may touch a wall `w` (1 to 4: north, south, east, west), on
-`backend`: those whose bounding circle reaches past the wall's edge, for collision and open
-boundaries (periodic boundaries don't act on floes). These are the walls for which
-`floe_domain_interaction!` calls `floe_domain_element_interaction!`, in the same order.
+`backend`: those whose bounding circle reaches past the wall's edge, in the order in which
+`floe_domain_interaction!` checks the walls. Periodic boundaries are left out: floes pass
+through them as ghosts, so touching one does nothing.
 Moving boundaries and topography aren't ported to the device yet: a domain with them throws
 an `ArgumentError`.
 
