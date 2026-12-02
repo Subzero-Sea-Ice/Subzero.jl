@@ -314,13 +314,13 @@ collide, in a kernel (`floe_floe_interactions!`).
     #= The results of `floe_floe_interactions!` for the pairs, from its per-pair function
     called on the CPU without a kernel, with room for the real floe shapes =#
     function _host_interactions(fwf, pairs, consts, max_overlap)
-        ws = Subzero.FloeFloeInteractionWorkspace(fwf; batch_size = 1,
-            max_pairs = size(pairs, 1), max_ipoints = 64, max_regions = 8)
+        ws = Subzero.CollisionForceWorkspace(fwf; batch_size = 1,
+            max_contacts = size(pairs, 1), max_ipoints = 64, max_regions = 8)
         for p in axes(pairs, 1)
-            Subzero._pair_interaction!(fwf, 1, 1, ws.ids, p, pairs, ws.collision, ws.forces,
-                ws.n_forces, ws.fuse, consts, Δt, max_overlap)
+            Subzero._interaction!(fwf, 1, 1, ws.ids, p, pairs, ws.collision, ws.forces,
+                ws.n_forces, ws.flags, consts, Δt, max_overlap)
         end
-        return ws.n_forces, ws.fuse, ws.forces
+        return ws.n_forces, ws.flags, ws.forces
     end
 
     #= The forces of every pair, from `floe_floe_interactions!`'s per-pair function called on
@@ -395,7 +395,7 @@ collide, in a kernel (`floe_floe_interactions!`).
         few = Subzero.adapt(backend, Subzero.FixedWidthFloes(_ghost_test_floes(FT)[1:20]))
         many = Subzero.adapt(backend, Subzero.FixedWidthFloes(_collision_test_floes(FT)[1:4]))
         @test size(few.poly, 2) < size(many.poly, 2)
-        ws = Subzero.FloeFloeInteractionWorkspace(many; batch_size = 8, max_pairs = 10)
+        ws = Subzero.CollisionForceWorkspace(many; batch_size = 8, max_contacts = 10)
         @test ws.n_forces isa typeof(many.num_ghosts)
         @test Array(ws.ids) == 1:10
         # more room for forces keeps those of the first pairs
@@ -405,16 +405,16 @@ collide, in a kernel (`floe_floe_interactions!`).
         @test Subzero.max_forces(ws.forces) == 8
         @test Array(ws.forces.force)[1:5, 1:4, :] == f[1:5, :, :]
         # more pairs than room: the same workspace, with room for 25% more
-        @test Subzero._floe_floe_interaction_workspace(ws, many, 100) === ws
+        @test Subzero._collision_force_workspace(ws, many, 100) === ws
         @test length(ws.n_forces) == 125
         @test Array(ws.ids) == 1:125
         # floes with fewer points: the same workspace
-        @test Subzero._floe_floe_interaction_workspace(ws, few, 10) === ws
+        @test Subzero._collision_force_workspace(ws, few, 10) === ws
         # floes with more points: a new one, with the batch size and room of the old one
-        old = Subzero.FloeFloeInteractionWorkspace(few; batch_size = 8, max_ipoints = 32,
+        old = Subzero.CollisionForceWorkspace(few; batch_size = 8, max_ipoints = 32,
             max_regions = 6)
         Subzero._resize_forces!(old, 0, 9)
-        new = Subzero._floe_floe_interaction_workspace(old, many, 10)
+        new = Subzero._collision_force_workspace(old, many, 10)
         @test new !== old
         @test size(new.collision.moved, 2) == size(many.poly, 2)
         @test Subzero._nrows(new.collision) == 8
@@ -425,13 +425,13 @@ collide, in a kernel (`floe_floe_interactions!`).
         host = Subzero.FixedWidthFloes(_ghost_test_floes(FT)[1:20])
         other = backend isa typeof(Subzero.KernelAbstractions.CPU()) ? Subzero.adapt(
             JLArrays.JLBackend(), host) : host
-        moved = Subzero._floe_floe_interaction_workspace(ws, other, 10)
+        moved = Subzero._collision_force_workspace(ws, other, 10)
         @test moved.n_forces isa typeof(other.num_ghosts)
         @test Subzero._nrows(moved.collision) == 8
         # the numbers of forces to the host, and the pairs that need more room to the device
         n = Int32[0, GOG.CLIP_TOO_SMALL, 2, GOG.CLIP_TOO_SMALL, GOG.CLIP_FAILED]
         copyto!(ws.n_forces, 1, n, 1, length(n))
-        Subzero._check_pairs!(ws, length(n), backend)
+        Subzero._check_contacts!(ws, length(n), backend)
         @test ws.host_n_forces[1:length(n)] == n
         @test Subzero._retry_ids!(ws, length(n)) == 2
         @test Array(ws.retry_ids)[1:2] == [2, 4]
@@ -486,7 +486,7 @@ collide, in a kernel (`floe_floe_interactions!`).
                     _device_rows(forces, p, n[p]), _device_rows(ref_forces, p, n[p]))])
             end
             for (batch_size, max_ipoints, max_regions) in ((7, 64, 8), (1024, 2, 1), (7, 2, 1))
-                workspace = Subzero.FloeFloeInteractionWorkspace(dev; batch_size, max_ipoints,
+                workspace = Subzero.CollisionForceWorkspace(dev; batch_size, max_ipoints,
                     max_regions)
                 # twice, so that the second call reuses the workspace that the first returned
                 for _ in 1:2
@@ -544,6 +544,6 @@ collide, in a kernel (`floe_floe_interactions!`).
         results, ws = Subzero.floe_floe_interactions!(dev, view(pairs, 1:0, :), consts, Δt,
             max_overlap, backend)
         @test isempty(results.n_forces)
-        @test ws isa Subzero.FloeFloeInteractionWorkspace
+        @test ws isa Subzero.CollisionForceWorkspace
     end
 end
