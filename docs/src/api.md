@@ -138,6 +138,8 @@ add_ghosts!
 GhostWorkspace
 find_collision_pairs!
 floe_floe_interactions!
+find_wall_contacts!
+floe_domain_interactions!
 ```
 
 ### Coupling Methods
