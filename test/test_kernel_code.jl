@@ -95,6 +95,15 @@ function _collision_pairs_run(FT, backend)
     fwf = Subzero.FixedWidthFloes(floes)
     return () -> Subzero.find_collision_pairs!(fwf, backend)
 end
+# Function that launches every kernel of finding the floes that may touch a wall
+function _wall_contacts_run(FT, backend)
+    grid = RegRectilinearGrid(FT; x0 = 0.0, xf = 1e4, y0 = 0.0, yf = 1e4, Δx = 1e3, Δy = 1e3)
+    domain = Domain(; north = CollisionBoundary(North, FT; grid),
+        south = OpenBoundary(South, FT; grid), east = CollisionBoundary(East, FT; grid),
+        west = CollisionBoundary(West, FT; grid))
+    fwf = Subzero.FixedWidthFloes(_ghost_test_floes(FT))
+    return () -> Subzero.find_wall_contacts!(fwf, domain, backend)
+end
 #= Function that launches the kernel of the forces of every pair, on floes with ghosts. The
 pairs are found first, so that only that kernel is launched. =#
 function _floe_floe_interactions_run(FT, backend)
@@ -126,6 +135,9 @@ end
     @testset "find_collision_pairs! with $FT" for FT in (Float64, Float32)
         @test isempty(_not_inlined_calls(_collision_pairs_run(FT, backend)))
     end
+    @testset "find_wall_contacts! with $FT" for FT in (Float64, Float32)
+        @test isempty(_not_inlined_calls(_wall_contacts_run(FT, backend)))
+    end
     #= Checked without compiling the kernel to machine code, which takes POCL minutes, and
     only with Float32: the tests of the collision forces compile it with Float64 (see
     `test_device_collisions.jl`). Only for the floes themselves: the kernel calls large
@@ -144,6 +156,7 @@ end
     @test isempty(_float64_kernels(_timestep_run(Float32, backend)))
     @test isempty(_float64_kernels(_ghosts_run(Float32, backend)))
     @test isempty(_float64_kernels(_collision_pairs_run(Float32, backend)))
+    @test isempty(_float64_kernels(_wall_contacts_run(Float32, backend)))
     # the check finds Float64 maths: with Float64 floes, every kernel that computes has some
     @test "timestep_floe!" in _float64_kernels(_timestep_run(Float64, backend))
 end

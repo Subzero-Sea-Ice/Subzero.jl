@@ -22,6 +22,7 @@ using Test
     include("test_physical_processes/test_ghosts.jl")
     include("test_physical_processes/test_collision_pairs.jl")
     include("test_physical_processes/test_device_collisions.jl")
+    include("test_physical_processes/test_device_walls.jl")
     include("test_kernel_code.jl")
     include("test_physical_processes/test_coupling.jl")
     include("test_physical_processes/test_process_settings.jl")
