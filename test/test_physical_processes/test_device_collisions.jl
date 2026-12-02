@@ -406,11 +406,11 @@ collide, in a kernel (`floe_floe_interactions!`).
         @test Subzero.max_forces(ws.forces) == 8
         @test Array(ws.forces.force)[1:5, 1:4, :] == f[1:5, :, :]
         # more pairs than room: the same workspace, with room for 25% more
-        @test Subzero._collision_force_workspace(ws, many, 100) === ws
+        @test Subzero._collision_force_workspace(ws, many, 100, 4) === ws
         @test length(ws.n_forces) == 125
         @test Array(ws.ids) == 1:125
         # floes with fewer points: the same workspace
-        @test Subzero._collision_force_workspace(ws, few, 10) === ws
+        @test Subzero._collision_force_workspace(ws, few, 10, 4) === ws
         #= floes with more points: the same workspace, with wider scratch memory that keeps its
         batch size and room, also for a workspace that shares it =#
         old = Subzero.CollisionForceWorkspace(few; batch_size = 8, max_ipoints = 32,
@@ -419,7 +419,7 @@ collide, in a kernel (`floe_floe_interactions!`).
         shares = Subzero.CollisionForceWorkspace(few; scratch = old.scratch)
         @test shares.scratch === old.scratch
         @test Subzero.max_forces(shares.forces) == 6
-        @test Subzero._collision_force_workspace(old, many, 10) === old
+        @test Subzero._collision_force_workspace(old, many, 10, 4) === old
         for s in (old.scratch.collision, old.scratch.retry)
             @test size(s.moved, 2) == size(many.poly, 2)
         end
@@ -438,7 +438,7 @@ collide, in a kernel (`floe_floe_interactions!`).
         host = Subzero.FixedWidthFloes(_ghost_test_floes(FT)[1:20])
         other = backend isa typeof(Subzero.KernelAbstractions.CPU()) ? Subzero.adapt(
             JLArrays.JLBackend(), host) : host
-        moved = Subzero._collision_force_workspace(ws, other, 10)
+        moved = Subzero._collision_force_workspace(ws, other, 10, 4)
         @test moved !== ws
         @test moved.n_forces isa typeof(other.num_ghosts)
         @test Subzero._nrows(moved.scratch.collision) == 8
