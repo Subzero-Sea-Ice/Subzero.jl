@@ -319,7 +319,7 @@ collide, in a kernel (`floe_floe_interactions!`).
         no_walls = Subzero._no_walls(eltype(fwf.area))
         for p in axes(pairs, 1)
             Subzero._interaction!(fwf, 1, 1, ws.ids, p, pairs, ws.walls, no_walls...,
-                ws.collision, ws.forces, ws.n_forces, ws.flags, consts, Δt, max_overlap)
+                ws.scratch.collision, ws.forces, ws.n_forces, ws.flags, consts, Δt, max_overlap)
         end
         return ws.n_forces, ws.flags, ws.forces
     end
@@ -411,24 +411,38 @@ collide, in a kernel (`floe_floe_interactions!`).
         @test Array(ws.ids) == 1:125
         # floes with fewer points: the same workspace
         @test Subzero._collision_force_workspace(ws, few, 10) === ws
-        # floes with more points: a new one, with the batch size and room of the old one
+        #= floes with more points: the same workspace, with wider scratch memory that keeps its
+        batch size and room, also for a workspace that shares it =#
         old = Subzero.CollisionForceWorkspace(few; batch_size = 8, max_ipoints = 32,
             max_regions = 6)
         Subzero._resize_forces!(old, 0, 9)
-        new = Subzero._collision_force_workspace(old, many, 10)
-        @test new !== old
-        @test size(new.collision.moved, 2) == size(many.poly, 2)
-        @test Subzero._nrows(new.collision) == 8
-        @test Subzero._room(new.collision) == (32, 6)
-        @test Subzero._room(new.retry) == (64, 12)
-        @test Subzero.max_forces(new.forces) == 9
-        # floes on another backend: a new one on theirs
+        shares = Subzero.CollisionForceWorkspace(few; scratch = old.scratch)
+        @test shares.scratch === old.scratch
+        @test Subzero.max_forces(shares.forces) == 6
+        @test Subzero._collision_force_workspace(old, many, 10) === old
+        for s in (old.scratch.collision, old.scratch.retry)
+            @test size(s.moved, 2) == size(many.poly, 2)
+        end
+        @test Subzero._nrows(old.scratch.collision) == 8
+        @test Subzero._room(old.scratch.collision) == (32, 6)
+        @test Subzero._room(old.scratch.retry) == (64, 12)
+        @test Subzero.max_forces(old.forces) == 9
+        @test shares.scratch === old.scratch
+        # sharing scratch memory that is too narrow widens it; of another float type, throws
+        narrow = Subzero.CollisionForceWorkspace(few; batch_size = 8)
+        Subzero.CollisionForceWorkspace(many; scratch = narrow.scratch)
+        @test size(narrow.scratch.collision.moved, 2) == size(many.poly, 2)
+        few32 = Subzero.adapt(backend, Subzero.FixedWidthFloes(_ghost_test_floes(Float32)[1:20]))
+        @test_throws ArgumentError Subzero.CollisionForceWorkspace(few32; scratch = old.scratch)
+        # floes on another backend: a new one on theirs, with the batch size of the old one
         host = Subzero.FixedWidthFloes(_ghost_test_floes(FT)[1:20])
         other = backend isa typeof(Subzero.KernelAbstractions.CPU()) ? Subzero.adapt(
             JLArrays.JLBackend(), host) : host
         moved = Subzero._collision_force_workspace(ws, other, 10)
+        @test moved !== ws
         @test moved.n_forces isa typeof(other.num_ghosts)
-        @test Subzero._nrows(moved.collision) == 8
+        @test Subzero._nrows(moved.scratch.collision) == 8
+        @test_throws ArgumentError Subzero.CollisionForceWorkspace(other; scratch = ws.scratch)
         # the numbers of forces to the host, and the pairs that need more room to the device
         n = Int32[0, GOG.CLIP_TOO_SMALL, 2, GOG.CLIP_TOO_SMALL, GOG.CLIP_FAILED]
         copyto!(ws.n_forces, 1, n, 1, length(n))
@@ -474,7 +488,7 @@ collide, in a kernel (`floe_floe_interactions!`).
             float and with the pairs as a matrix of their own, which the kernel gets in the
             same types as above (so these don't compile it again) =#
             if !isnothing(previous)
-                @test size(previous.collision.moved, 2) > size(fwf.poly, 2)
+                @test size(previous.scratch.collision.moved, 2) > size(fwf.poly, 2)
                 own_pairs = Subzero.adapt(backend, _pair_matrix(cpu_pairs))
                 results, ws = Subzero.floe_floe_interactions!(dev, own_pairs, consts,
                     Float64(Δt), max_overlap, backend; workspace = previous)
@@ -505,7 +519,7 @@ collide, in a kernel (`floe_floe_interactions!`).
                 # with little room, pairs were computed again and needed room for more forces
                 max_regions == 1 && @test Subzero.max_forces(workspace.forces) > 1
                 # the pairs computed again are in batches too
-                @test Subzero._nrows(workspace.retry) <= batch_size
+                @test Subzero._nrows(workspace.scratch.retry) <= batch_size
                 previous = workspace
             end
         end
