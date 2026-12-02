@@ -15,6 +15,15 @@ struct Atmos{FT<:AbstractFloat}
     end
 end
 
+struct DeviceAtmos{FT<:AbstractFloat, M<:AbstractMatrix{FT}}
+    u::M
+    v::M
+    temp::M
+end
+Adapt.@adapt_structure DeviceAtmos
+
+DeviceAtmos(atmos::Atmos) = DeviceAtmos(atmos.u, atmos.v, atmos.temp)
+
 """
     Atmos{FT}
 
