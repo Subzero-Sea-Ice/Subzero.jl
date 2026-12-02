@@ -13,10 +13,11 @@ function _subfloe_values_test!(floes, i, grid, domain, cart, gidx, npoints)
     return
 end
 
-# vals[i, j, :] = (atmos u, atmos v, ocean u, ocean v, ocean hflx_factor) at point j of floe i
+# vals[i, j, :] = (atmos u, atmos v, ocean u, ocean v, ocean hflx_factor) at point j of floe i.
+# The points are inputs: cart[i, j, :] = (x, y), gidx[i, j, :] = grid cell, npoints[i] = number
+# of points of floe i, so the interpolation can be tested at the reference points.
 function _interpolate_test!(floes, i, grid, domain, atmos, ocean, cart, gidx, npoints, vals)
-    n = Subzero.calc_subfloe_values!(floes, i, grid, domain, cart, gidx)
-    npoints[i] = n
+    n = npoints[i]
     win = Subzero.interp_window(gidx, i, n, grid, _TEST_Δd)
     for j in 1:n
         x, y = cart[i, j, 1], cart[i, j, 2]
@@ -28,9 +29,9 @@ function _interpolate_test!(floes, i, grid, domain, atmos, ocean, cart, gidx, np
     return
 end
 
+# Atmosphere stress at the given points (cart, gidx, npoints are inputs, as in _interpolate_test!)
 function _atmosphere_forcing(floes, i, grid, domain, atmos, cart, gidx, npoints, vals, consts)
-    n = Subzero.calc_subfloe_values!(floes, i, grid, domain, cart, gidx)
-    npoints[i] = n
+    n = npoints[i]
     win = Subzero.interp_window(gidx, i, n, grid, _TEST_Δd)
     for j in 1:n
         x, y = cart[i, j, 1], cart[i, j, 2]
@@ -45,9 +46,9 @@ function _atmosphere_forcing(floes, i, grid, domain, atmos, cart, gidx, npoints,
     end
 end
 
+# Ocean stress and heat flux at the given points (cart, gidx, npoints are inputs)
 function _ocean_forcing(floes, i, grid, domain, ocean, cart, gidx, npoints, vals, consts)
-    n = Subzero.calc_subfloe_values!(floes, i, grid, domain, cart, gidx)
-    npoints[i] = n
+    n = npoints[i]
     win = Subzero.interp_window(gidx, i, n, grid, _TEST_Δd)
     for j in 1:n
         x, y = cart[i, j, 1], cart[i, j, 2]
@@ -83,6 +84,27 @@ function _coupling_test_model(::Type{FT}, ns_bc, ew_bc) where FT
     floes.centroid[3] .= (FT(1.25e4), FT(5e3))   # fully east of the grid: n = 0 if east-west is open
 # 
     return Model(; grid, ocean, atmos, domain, floes)
+end
+
+#= Reference sub-floe points of every floe, computed by the original CPU code, in the layout
+calc_subfloe_values! uses on the device: cart[i, j, :] = (x, y) and gidx[i, j, :] = grid cell
+of point j of floe i, and npts[i] = number of points of floe i in the domain. Entries after
+the npts[i] points stay zero. =#
+function _ref_subfloe_points(model, ::Type{FT}, maxp) where FT
+    nfloes = length(model.floes)
+    cart = zeros(FT, nfloes, maxp, 2)
+    gidx = zeros(Int, nfloes, maxp, 2)
+    npts = zeros(Int, nfloes)
+    ref_cart = Matrix{FT}(undef, maxp, 2)
+    ref_gidx = Matrix{Int}(undef, maxp, 2)
+    for i in 1:nfloes
+        n = _ref_calc_subfloe_values!(_ref_get_floe(model.floes, i), model.grid, model.domain,
+                                      ref_cart, ref_gidx)
+        npts[i] = n
+        cart[i, 1:n, :] .= @view ref_cart[1:n, :]
+        gidx[i, 1:n, :] .= @view ref_gidx[1:n, :]
+    end
+    return cart, gidx, npts
 end
 
 @testset "Coupling" begin
@@ -725,8 +747,7 @@ end
         @test isapprox(model6.floes[1].trqOA/area, 523.2361, atol = 2e-1)
     end
 
-
-    @testset "Sub-floe points & new interpolation logic: $backend, $FT, NS=$ns, EW=$ew" for backend in test_backends(),
+    @testset "Sub-floe points: $backend, $FT, NS=$ns, EW=$ew" for backend in test_backends(),
             FT in (Float64, Float32), ns in (OpenBoundary, PeriodicBoundary), ew in (OpenBoundary, PeriodicBoundary)
         model = _coupling_test_model(FT, ns, ew)
         dm = Subzero.adapt(backend, Subzero.DeviceModel(model))
@@ -736,38 +757,57 @@ end
         cart = Subzero.adapt(backend, zeros(FT, nfloes, maxp, 2))
         gidx = Subzero.adapt(backend, zeros(Int, nfloes, maxp, 2))
         npts = Subzero.adapt(backend, zeros(Int, nfloes))
+        Subzero.launch_per_floe!(_subfloe_values_test!, backend, Subzero.adapt(backend, fwf),
+            dm.grid, dm.domain, cart, gidx, npts)
+        Subzero.KernelAbstractions.synchronize(backend)
+        cart, gidx, npts = (Subzero.adapt(Array, a) for a in (cart, gidx, npts))
+
+        cart_cpu, gidx_cpu, npts_cpu = _ref_subfloe_points(model, FT, maxp)
+
+        # Bit for bit with Float64 on the CPU. On GPU backends (and JLBackend), allow round-off.
+        exact = FT == Float64 && backend isa Subzero.KernelAbstractions.CPU
+        tol_r = exact ? 0 : 10eps(FT)
+        tol_a = exact ? 0 : 2eps(FT) * maximum(abs, cart_cpu)
+
+        @test npts == npts_cpu
+        @test gidx == gidx_cpu
+        @test all_approx(cart, cart_cpu; atol = tol_a, rtol = tol_r)
+    end
+
+
+    @testset "Interpolation at reference sub-floe points: $backend, $FT, NS=$ns, EW=$ew" for backend in test_backends(),
+            FT in (Float64, Float32), ns in (OpenBoundary, PeriodicBoundary), ew in (OpenBoundary, PeriodicBoundary)
+        model = _coupling_test_model(FT, ns, ew)
+        dm = Subzero.adapt(backend, Subzero.DeviceModel(model))
+        fwf = Subzero.FixedWidthFloes(model.floes)
+
+        nfloes, maxp = fwf.n_floes, size(fwf.x_subfloe_points, 2)
+        cart_cpu, gidx_cpu, npts_cpu = _ref_subfloe_points(model, FT, maxp)
+
+        # The kernel interpolates at the reference points
+        cart, gidx, npts = (Subzero.adapt(backend, a) for a in (cart_cpu, gidx_cpu, npts_cpu))
         vals = Subzero.adapt(backend, zeros(FT, nfloes, maxp, 5))
-        
         Subzero.launch_per_floe!(_interpolate_test!, backend, Subzero.adapt(backend, fwf),
             dm.grid, dm.domain, dm.atmos, dm.ocean, cart, gidx, npts, vals)
         Subzero.KernelAbstractions.synchronize(backend)
-        cart, gidx, npts, vals = (Subzero.adapt(Array, a) for a in (cart, gidx, npts, vals))
+        vals = Subzero.adapt(Array, vals)
 
-        ref_cart = Matrix{FT}(undef, maxp, 2)
-        ref_gidx = Matrix{Int}(undef, maxp, 2)
-        npts_cpu = zeros(Int, nfloes)
-        cart_cpu = zeros(FT, nfloes, maxp, 2)
-        gidx_cpu = zeros(Int, nfloes, maxp, 2)
+        # Interpolations.jl at the same points
         vals_cpu = zeros(FT, nfloes, maxp, 5)
         for i in 1:nfloes
-            n = _ref_calc_subfloe_values!(_ref_get_floe(model.floes, i), model.grid, model.domain, ref_cart, ref_gidx)
-            npts_cpu[i] = n
-            cart_cpu[i, 1:n, :] .= ref_cart[1:n, :]
-            gidx_cpu[i, 1:n, :] .= ref_gidx[1:n, :]
+            n = npts_cpu[i]
             n == 0 && continue
-            interps = _ref_mc_interpolation(n, ref_gidx, model.grid, model.domain,
+            interps = _ref_mc_interpolation(n, view(gidx_cpu, i, :, :), model.grid, model.domain,
                                             model.atmos, model.ocean, CouplingSettings())
-            vals_cpu[i, 1:n, :] .= [itp(ref_cart[j, 1], ref_cart[j, 2]) for j in 1:n, itp in interps]
+            for j in 1:n, (c, itp) in enumerate(interps)
+                vals_cpu[i, j, c] = itp(cart_cpu[i, j, 1], cart_cpu[i, j, 2])
+            end
         end
-        @test npts == npts_cpu
-        @test gidx == gidx_cpu
 
         # Bit for bit with Float64 on the CPU, where the new interpolation must match
         # Interpolations.jl exactly. On GPU backends (and JLBackend), allow round-off.
         exact = FT == Float64 && backend isa Subzero.KernelAbstractions.CPU
         tol = exact ? 0 : 10eps(FT)
-
-        @test isapprox(cart, cart_cpu; rtol = tol)
         @test all_approx(vals, vals_cpu; rtol = tol)
     end
 
@@ -778,12 +818,11 @@ end
         fwf = Subzero.FixedWidthFloes(model.floes)
 
         nfloes, maxp = fwf.n_floes, size(fwf.x_subfloe_points, 2)
-        cart = Subzero.adapt(backend, zeros(FT, nfloes, maxp, 2))
-        gidx = Subzero.adapt(backend, zeros(Int, nfloes, maxp, 2))
-        npts = Subzero.adapt(backend, zeros(Int, nfloes))
+        cart_cpu, gidx_cpu, npts_cpu = _ref_subfloe_points(model, FT, maxp)
+        cart, gidx, npts = (Subzero.adapt(backend, a) for a in (cart_cpu, gidx_cpu, npts_cpu))
         atm_vals = Subzero.adapt(backend, zeros(FT, nfloes, maxp, 2))
         ocean_vals = Subzero.adapt(backend, zeros(FT, nfloes, maxp, 5))
-        sim_const = Subzero.Constants()  
+        sim_const = Subzero.Constants()
 
         Subzero.launch_per_floe!(_atmosphere_forcing, backend, Subzero.adapt(backend, fwf),
             dm.grid, dm.domain, dm.atmos, cart, gidx, npts, atm_vals, sim_const)
@@ -791,29 +830,28 @@ end
         Subzero.launch_per_floe!(_ocean_forcing, backend, Subzero.adapt(backend, fwf),
             dm.grid, dm.domain, dm.ocean, cart, gidx, npts, ocean_vals, sim_const)
         Subzero.KernelAbstractions.synchronize(backend)
-        cart, gidx, npts, atm_vals, ocean_vals = (Subzero.adapt(Array, a) for a in (cart, gidx, npts, atm_vals, ocean_vals))
+        atm_vals, ocean_vals = (Subzero.adapt(Array, a) for a in (atm_vals, ocean_vals))
 
-        ref_cart = Matrix{FT}(undef, maxp, 2)
-        ref_gidx = Matrix{Int}(undef, maxp, 2)
         atm_cpu   = zeros(FT, nfloes, maxp, 2)   # τx_atm, τy_atm
         ocean_cpu = zeros(FT, nfloes, maxp, 5)   # τx_ocn, τy_ocn, τx_p∇, τy_p∇, hflx_factor
         for i in 1:nfloes
-            n = _ref_calc_subfloe_values!(_ref_get_floe(model.floes, i), model.grid, model.domain, ref_cart, ref_gidx)
+            n = npts_cpu[i]
             n == 0 && continue
-            # B: interpolation
-            uatm_int, vatm_int, uocn_int, vocn_int, hflx_int = _ref_mc_interpolation(n, ref_gidx, model.grid, model.domain,
-                                            model.atmos, model.ocean, CouplingSettings())
+            uatm_int, vatm_int, uocn_int, vocn_int, hflx_int = _ref_mc_interpolation(n,
+                view(gidx_cpu, i, :, :), model.grid, model.domain, model.atmos, model.ocean,
+                CouplingSettings())
             for j in 1:n
-                xcentered = ref_cart[j, 1] - model.floes.centroid[i][1]
-                ycentered = ref_cart[j, 2] - model.floes.centroid[i][2]
+                x, y = cart_cpu[i, j, 1], cart_cpu[i, j, 2]
+                xcentered = x - model.floes.centroid[i][1]
+                ycentered = y - model.floes.centroid[i][2]
                 θ = atan(ycentered, xcentered)
                 rad = sqrt(xcentered^2 + ycentered^2)
                 upoint = model.floes.u[i] - model.floes.ξ[i] * rad * sin(θ)
                 vpoint = model.floes.v[i] + model.floes.ξ[i] * rad * cos(θ)
                 # Stress at monte carlo point from ocean and atmosphere
                 atm_cpu[i, j, 1], atm_cpu[i, j, 2] = _ref_calc_atmosphere_forcing(
-                    ref_cart[j, 1], 
-                    ref_cart[j, 2],
+                    x, 
+                    y,
                     upoint,
                     vpoint,
                     uatm_int,
@@ -822,8 +860,8 @@ end
                 )
                 ocean_cpu[i, j, 1], ocean_cpu[i, j, 2], ocean_cpu[i, j, 3],
                 ocean_cpu[i, j, 4], ocean_cpu[i, j, 5] =  _ref_calc_ocean_forcing!(
-                    ref_cart[j, 1], 
-                    ref_cart[j, 2],
+                    x, 
+                    y,
                     upoint,
                     vpoint,
                     uocn_int,
@@ -834,10 +872,13 @@ end
                 )
             end
         end
+
+        exact = FT == Float64 && backend isa Subzero.KernelAbstractions.CPU
+        tol = exact ? 1.5eps(FT) : 10eps(FT)
         
         for (vals, ref) in ((atm_vals, atm_cpu), (ocean_vals, ocean_cpu)), c in axes(ref, 3)
             v, r = view(vals, :, :, c), view(ref, :, :, c)
-            @test all_approx(v, r; atol = 20*eps(FT) * maximum(abs, r))
+            @test all_approx(v, r; rtol = tol)
         end
     end
 
