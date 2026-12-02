@@ -710,6 +710,8 @@ the floe should be removed. Or a negative code and `false`, as `floe_floe_intera
     k = ws.k
     wall = j < 0
     w = wall ? Int(-j) : 1
+    # A periodic boundary does nothing: floes pass through it as ghosts
+    wall && kinds[w] == _WALL_NONE && return 0, false
     p1 = _floe_poly(floes, i)
     p2 = wall ? GOG.ArrayPolygon(walls, w, 5) : _floe_poly(floes, j)
     n_regions = intersect_polys!(ws.regions, ws.lists, p1, p2)
@@ -1256,16 +1258,40 @@ A contact whose overlap can't be computed (`GOG.CLIP_FAILED`, see `GOG.intersect
 =#
 
 #=
+The scratch memory of the contacts being computed, which `CollisionForceWorkspace`s can share,
+because only one call computes at a time (kernels on the same backend run in order):
+- `collision`: a `CollisionWorkspace` with a row for each contact of a batch
+- `retry`: the same for the contacts that are computed again with more room, with a row for
+  each, up to the batch size
+It is mutable, so that when a call makes either of them larger, every workspace that shares it
+gets the larger one.
+=#
+mutable struct CollisionScratch{CW<:CollisionWorkspace}
+    collision::CW
+    retry::CW
+end
+
+function CollisionScratch(::Type{FT}, backend, batch_size, max_points; max_ipoints = 16,
+        max_regions = 4, retry_ipoints = 2max_ipoints, retry_regions = 2max_regions) where FT
+    collision = adapt(backend, CollisionWorkspace(FT, batch_size, max_points; max_ipoints,
+        max_regions))
+    retry = adapt(backend, CollisionWorkspace(FT, 0, max_points; max_ipoints = retry_ipoints,
+        max_regions = retry_regions))
+    return CollisionScratch(collision, retry)
+end
+
+#=
 Memory for `floe_floe_interactions!` or `floe_domain_interactions!`, on the floes' device,
 with room for `max_contacts` contacts (pairs of floes, or floes and walls). Make it once and
 pass it to each call, so that it doesn't allocate device memory, unless there are more
 contacts than it has room for or a contact needs more room than it has; then the call makes
-the arrays larger. Use one for the pairs and another for the walls: each call overwrites the
-results. Fields:
-- `collision`: the scratch memory of the contacts being computed, a `CollisionWorkspace` with
+the arrays larger. Use one for the pairs and another for the walls, because each call
+overwrites the results, but let them share the scratch memory, which is most of the memory
+(16 to 90 MB for the default 1,024 rows, depending on the floes' number of points): make the
+second with `scratch = first.scratch`. Then `batch_size`, `max_ipoints` and `max_regions` are
+those of the scratch memory. Fields:
+- `scratch`: the scratch memory of the contacts being computed, a `CollisionScratch` with
   `batch_size` rows
-- `retry`: the same for the contacts that are computed again with more room, with a row for
-  each, up to `batch_size`
 - `forces`: the forces of each contact, a `PairForces`
 - `n_forces`: for each contact, its number of forces, or a negative code (`GOG.CLIP_TOO_SMALL`,
   `GOG.CLIP_FAILED`)
@@ -1277,10 +1303,9 @@ results. Fields:
 - `walls`: the polygons of the north, south, east and west walls (`walls[w, :, :]`, 5 points
   each), which `floe_domain_interactions!` copies from the domain
 =#
-mutable struct CollisionForceWorkspace{CW<:CollisionWorkspace, PF<:PairForces, IT1, BT1,
+mutable struct CollisionForceWorkspace{CS<:CollisionScratch, PF<:PairForces, IT1, BT1,
         AT3<:AbstractArray{<:Any, 3}}
-    collision::CW
-    retry::CW
+    scratch::CS
     forces::PF
     n_forces::IT1
     flags::BT1
@@ -1291,17 +1316,25 @@ mutable struct CollisionForceWorkspace{CW<:CollisionWorkspace, PF<:PairForces, I
 end
 
 function CollisionForceWorkspace(floes::FixedWidthFloes{FT}; batch_size = 1024,
-        max_contacts = 4 * capacity(floes), max_ipoints = 16, max_regions = 4) where FT
+        max_contacts = 4 * capacity(floes), max_ipoints = 16, max_regions = 4,
+        scratch = nothing) where FT
     backend = KernelAbstractions.get_backend(floes.area)
-    max_points = size(floes.poly, 2)
-    collision = adapt(backend, CollisionWorkspace(FT, batch_size, max_points; max_ipoints,
-        max_regions))
-    retry = adapt(backend, CollisionWorkspace(FT, 0, max_points; max_ipoints = 2max_ipoints,
-        max_regions = 2max_regions))
-    ws = CollisionForceWorkspace(collision, retry,
-        adapt(backend, PairForces(FT, 0, max_regions)), similar(floes.num_ghosts, 0),
-        similar(floes.num_ghosts, Bool, 0), similar(floes.num_ghosts, 0),
-        similar(floes.num_ghosts, 0), Int32[], adapt(backend, zeros(FT, 4, 5, 2)))
+    if isnothing(scratch)
+        scratch = CollisionScratch(FT, backend, batch_size, size(floes.poly, 2); max_ipoints,
+            max_regions)
+    else
+        if eltype(scratch.collision.Δl) != FT ||
+                KernelAbstractions.get_backend(scratch.collision.Δl) != backend
+            throw(ArgumentError("the scratch memory is for another float type or backend"))
+        end
+        size(scratch.collision.moved, 2) < size(floes.poly, 2) &&
+            _widen_scratch!(scratch, floes)
+    end
+    ws = CollisionForceWorkspace(scratch,
+        adapt(backend, PairForces(FT, 0, _room(scratch.collision)[2])),
+        similar(floes.num_ghosts, 0), similar(floes.num_ghosts, Bool, 0),
+        similar(floes.num_ghosts, 0), similar(floes.num_ghosts, 0), Int32[],
+        adapt(backend, zeros(FT, 4, 5, 2)))
     _resize_contacts!(ws, max_contacts)
     return ws
 end
@@ -1341,19 +1374,22 @@ function _resize_forces!(ws::CollisionForceWorkspace, ncontacts, n)
 end
 
 #= The workspace to use for `ncontacts` contacts of `floes`: `workspace`, with more room for
-contacts if needed. A new one if there is none, or if it's for another float type, another
-kind of array (another backend), or polygons with fewer points than the floes have. A
+contacts if needed. A new one if there is none, or if it's for another float type or another
+kind of array (another backend). If the floes' polygons have more points than its scratch
+memory has room for, the scratch memory is made wider, for every workspace that shares it. A
 workspace for more points works for fewer, so it is kept when the floes' largest polygon gets
-smaller. A new workspace keeps the old one's batch size and the room per contact that its
-contacts needed, so that they aren't computed again. =#
+smaller. A new workspace or scratch memory keeps the old one's batch size and the room per
+contact that its contacts needed, so that they aren't computed again. =#
 function _collision_force_workspace(workspace, floes::FixedWidthFloes{FT}, ncontacts) where FT
     max_contacts = max(4 * capacity(floes), ncontacts + cld(ncontacts, 4))
     isnothing(workspace) && return CollisionForceWorkspace(floes; max_contacts)
     if eltype(workspace.forces.force) != FT ||
-            !(workspace.n_forces isa typeof(floes.num_ghosts)) ||
-            size(workspace.collision.moved, 2) < size(floes.poly, 2)
+            !(workspace.n_forces isa typeof(floes.num_ghosts))
         max_contacts = max(max_contacts, length(workspace.n_forces))
         return _remade_workspace(workspace, floes, max_contacts)
+    end
+    if size(workspace.scratch.collision.moved, 2) < size(floes.poly, 2)
+        _widen_scratch!(workspace.scratch, floes)
     end
     if ncontacts > length(workspace.n_forces)
         # rare: make room for the contacts and 25% more
@@ -1362,15 +1398,26 @@ function _collision_force_workspace(workspace, floes::FixedWidthFloes{FT}, ncont
     return workspace
 end
 
-# A new workspace for `floes`, with the batch size and room per contact of `old`
-function _remade_workspace(old::CollisionForceWorkspace, floes::FixedWidthFloes{FT},
-        max_contacts) where FT
+# Scratch memory like `old`'s (rows and room per row), for `floes`
+function _scratch_like(old::CollisionScratch, floes::FixedWidthFloes{FT}) where FT
     max_ipoints, max_regions = _room(old.collision)
-    ws = CollisionForceWorkspace(floes; batch_size = _nrows(old.collision), max_contacts,
-        max_ipoints, max_regions)
     retry_ipoints, retry_regions = _room(old.retry)
-    ws.retry = adapt(KernelAbstractions.get_backend(floes.area), CollisionWorkspace(FT, 0,
-        size(floes.poly, 2); max_ipoints = retry_ipoints, max_regions = retry_regions))
+    return CollisionScratch(FT, KernelAbstractions.get_backend(floes.area),
+        _nrows(old.collision), size(floes.poly, 2); max_ipoints, max_regions, retry_ipoints,
+        retry_regions)
+end
+
+# Make the scratch memory wide enough for the floes' polygons, for every workspace sharing it
+function _widen_scratch!(scratch::CollisionScratch, floes::FixedWidthFloes)
+    new = _scratch_like(scratch, floes)
+    scratch.collision, scratch.retry = new.collision, new.retry
+    return scratch
+end
+
+# A new workspace for `floes`, with the batch size and room per contact of `old`
+function _remade_workspace(old::CollisionForceWorkspace, floes::FixedWidthFloes, max_contacts)
+    ws = CollisionForceWorkspace(floes; max_contacts,
+        scratch = _scratch_like(old.scratch, floes))
     n = max_forces(old.forces)
     n > max_forces(ws.forces) && _resize_forces!(ws, 0, n)
     return ws
@@ -1435,8 +1482,10 @@ floes. Moving boundaries and topography aren't ported to the device yet: a domai
 throws an `ArgumentError`.
 
 Returns the results and the workspace that holds them, as `floe_floe_interactions!`, but with
-`remove` in place of `fuse`. Use another workspace than for the pairs of floes. Throws an
-error if the overlap of a floe and a wall can't be computed.
+`remove` in place of `fuse`. Use another workspace than for the pairs of floes, as each call
+overwrites the results in its workspace, but one that shares its scratch memory, which is
+most of a workspace's memory: `CollisionForceWorkspace(floes; scratch = pair_ws.scratch)`.
+Throws an error if the overlap of a floe and a wall can't be computed.
 
 ## _Positional arguments_
 - `floes::FixedWidthFloes`: the floes, on `backend`
@@ -1474,27 +1523,27 @@ function _interactions!(ws, floes::FixedWidthFloes{FT}, contacts, walls, consts,
     FT(Δt) gives the same results as an integer Δt, which the friction converts to FT. =#
     args = (_pair_matrix(contacts), ws.walls, walls..., consts, FT(Δt), FT(max_overlap),
         backend)
-    _interaction_batches!(ws, ws.collision, ws.ids, ncontacts, floes, args...)
+    _interaction_batches!(ws, ws.scratch.collision, ws.ids, ncontacts, floes, args...)
     _check_contacts!(ws, ncontacts, backend)
     # rare: compute the contacts that need more room again, with twice the room, until they fit
-    room = _room(ws.collision)
+    room = _room(ws.scratch.collision)
     while (nretry = _retry_ids!(ws, ncontacts)) > 0
         # twice the room of the last pass, and at least what earlier retries needed
         last_room = room
-        room = max.(2 .* room, _room(ws.retry))
+        room = max.(2 .* room, _room(ws.scratch.retry))
         room[1] > _MAX_RETRY_IPOINTS &&
             _throw_too_small(ws, contacts, ncontacts, last_room, what)
         # a row for each such contact, in batches of at most the batch size
-        rows = min(nretry, _nrows(ws.collision))
-        if _nrows(ws.retry) < rows || any(_room(ws.retry) .< room)
-            # as wide as `ws.collision`, which may be wider than these floes need
-            width = size(ws.collision.moved, 2)
-            ws.retry = adapt(backend, CollisionWorkspace(FT, rows, width;
+        rows = min(nretry, _nrows(ws.scratch.collision))
+        if _nrows(ws.scratch.retry) < rows || any(_room(ws.scratch.retry) .< room)
+            # as wide as the other scratch memory, which may be wider than these floes need
+            width = size(ws.scratch.collision.moved, 2)
+            ws.scratch.retry = adapt(backend, CollisionWorkspace(FT, rows, width;
                 max_ipoints = room[1], max_regions = room[2]))
         end
-        room = _room(ws.retry)
+        room = _room(ws.scratch.retry)
         room[2] > max_forces(ws.forces) && _resize_forces!(ws, ncontacts, room[2])
-        _interaction_batches!(ws, ws.retry, ws.retry_ids, nretry, floes, args...)
+        _interaction_batches!(ws, ws.scratch.retry, ws.retry_ids, nretry, floes, args...)
         _check_contacts!(ws, ncontacts, backend)
     end
     any(==(GOG.CLIP_FAILED), view(ws.host_n_forces, 1:ncontacts)) &&

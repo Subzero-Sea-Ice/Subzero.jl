@@ -108,7 +108,7 @@ each floe: bit for bit with Float64 floes.
         kinds, vals = Subzero._walls(domain, FT)
         for p in axes(contacts, 1)
             Subzero._interaction!(fwf, 1, 1, ws.ids, p, contacts, ws.walls, kinds, vals,
-                ws.collision, ws.forces, ws.n_forces, ws.flags, consts, Δt, max_overlap)
+                ws.scratch.collision, ws.forces, ws.n_forces, ws.flags, consts, Δt, max_overlap)
         end
         n = size(contacts, 1)
         return ws.n_forces[1:n], ws.flags[1:n], ws.forces
@@ -180,6 +180,23 @@ each floe: bit for bit with Float64 floes.
         @test n_failed == 0
     end
 
+    #= A contact with a periodic wall, which `find_wall_contacts!` doesn't return, does nothing,
+    as on the CPU: no forces, and the floe isn't removed (here for floes that overlap the east
+    and west walls' polygons in the domain where those are periodic) =#
+    @testset "Contacts with periodic walls with $FT" for FT in (Float64, Float32)
+        floes, domain = _wall_test_cases(FT)[3]
+        fwf = Subzero.FixedWidthFloes(floes)
+        L = domain.east.val
+        crossing = [i for i in 1:fwf.n_floes
+            if fwf.centroid[i, 1] + fwf.rmax[i] > L || fwf.centroid[i, 1] - fwf.rmax[i] < 0]
+        @test length(crossing) > 5
+        contacts = Int32[[i for i in crossing for _ in 1:2] repeat([-3, -4], length(crossing))]
+        n, remove, _ = _host_wall_interactions(fwf, contacts, domain, Constants{FT}(),
+            _max_overlap(FT))
+        @test all(==(0), n)
+        @test !any(remove)
+    end
+
     #= `find_wall_contacts!` on each backend, against the per-floe function on the CPU. Its
     kernels are small, so it runs on every backend with both float types. =#
     @testset "find_wall_contacts! on $backend with $FT" for backend in test_backends(),
@@ -242,15 +259,71 @@ each floe: bit for bit with Float64 floes.
             for (batch_size, max_ipoints, max_regions) in ((7, 128, 16), (1024, 2, 1))
                 workspace = Subzero.CollisionForceWorkspace(dev; batch_size, max_ipoints,
                     max_regions)
-                results, ws = Subzero.floe_domain_interactions!(dev, contacts, domain, consts,
-                    Δt, max_overlap, backend; workspace)
-                n = collect(Subzero.adapt(Array, results.n_forces))
-                forces = Subzero.adapt(Array, results.forces)
-                @test n == ref_n
-                @test collect(Subzero.adapt(Array, results.remove)) == ref_remove
-                @test isempty([p for p in eachindex(n) if !isequal(
-                    _wall_rows(forces, p, n[p], 0), _wall_rows(ref_forces, p, n[p], 0))])
+                # twice, so that the second call reuses the workspace that the first returned
+                for _ in 1:2
+                    results, workspace = Subzero.floe_domain_interactions!(dev, contacts,
+                        domain, consts, Δt, max_overlap, backend; workspace)
+                    n = collect(Subzero.adapt(Array, results.n_forces))
+                    forces = Subzero.adapt(Array, results.forces)
+                    @test n == ref_n
+                    @test collect(Subzero.adapt(Array, results.remove)) == ref_remove
+                    @test isempty([p for p in eachindex(n) if !isequal(
+                        _wall_rows(forces, p, n[p], 0), _wall_rows(ref_forces, p, n[p], 0))])
+                end
             end
         end
+        #= The pairs and the walls with workspaces that share their scratch memory: the
+        results of each are kept, and are those with workspaces of their own =#
+        floes, domain = _wall_test_cases(FT)[4]
+        dev = Subzero.adapt(backend, Subzero.FixedWidthFloes(floes))
+        pairs, _ = Subzero.find_collision_pairs!(dev, backend)
+        contacts, _ = Subzero.find_wall_contacts!(dev, domain, backend)
+        pair_ref, _ = Subzero.floe_floe_interactions!(dev, pairs, consts, Δt,
+            FT(CollisionSettings().floe_floe_max_overlap), backend)
+        pair_ref = Subzero.adapt(Array, pair_ref)
+        wall_ref, _ = Subzero.floe_domain_interactions!(dev, contacts, domain, consts, Δt,
+            max_overlap, backend)
+        wall_ref = Subzero.adapt(Array, wall_ref)
+        pair_ws = Subzero.CollisionForceWorkspace(dev; batch_size = 16)
+        wall_ws = Subzero.CollisionForceWorkspace(dev; scratch = pair_ws.scratch)
+        pair_results, pair_ws = Subzero.floe_floe_interactions!(dev, pairs, consts, Δt,
+            FT(CollisionSettings().floe_floe_max_overlap), backend; workspace = pair_ws)
+        wall_results, wall_ws = Subzero.floe_domain_interactions!(dev, contacts, domain,
+            consts, Δt, max_overlap, backend; workspace = wall_ws)
+        @test wall_ws.scratch === pair_ws.scratch
+        for (got, ref) in ((pair_results, pair_ref), (wall_results, wall_ref))
+            got = Subzero.adapt(Array, got)
+            @test got.n_forces == ref.n_forces
+            @test got[3] == ref[3]  # fuse or remove
+            @test isempty([p for p in eachindex(ref.n_forces) if !isequal(
+                _wall_rows(got.forces, p, ref.n_forces[p], 0),
+                _wall_rows(ref.forces, p, ref.n_forces[p], 0))])
+        end
+        # No contacts
+        results, ws = Subzero.floe_domain_interactions!(dev, view(contacts, 1:0, :), domain,
+            consts, Δt, max_overlap, backend)
+        @test isempty(results.n_forces) && isempty(results.remove)
+        @test ws isa Subzero.CollisionForceWorkspace
+        #= A floe and a wall whose overlap can't be computed: a narrow floe across the north
+        wall, from inside the domain to beyond the wall's far side, so that the normal force
+        has no direction (see the bar across a floe in `test_device_collisions.jl`). With a
+        `max_overlap` of 1, so that the floe isn't removed first. The error names it. =#
+        grid = RegRectilinearGrid(FT; x0 = 0.0, xf = 1e4, y0 = 0.0, yf = 1e4, Δx = 1e3,
+            Δy = 1e3)
+        walls = _wall_test_domains(FT, grid).collision
+        bar = [(4.9e3, 9e3), (5.1e3, 9e3), (5.1e3, 1.6e4), (4.9e3, 1.6e4), (4.9e3, 9e3)]
+        floes = StructArray([Floe{FT}([[[FT(x), FT(y)] for (x, y) in bar]], FT(0.5);
+            floe_settings = FloeSettings(FT; min_floe_area = 0), rng = Xoshiro(1))])
+        dev = Subzero.adapt(backend, Subzero.FixedWidthFloes(floes))
+        contacts, _ = Subzero.find_wall_contacts!(dev, walls, backend)
+        @test Subzero.adapt(Array, contacts) == Int32[1 -1]
+        err = try
+            Subzero.floe_domain_interactions!(dev, contacts, walls, consts, Δt, FT(1), backend)
+            nothing
+        catch e
+            e
+        end
+        @test err isa ErrorException && occursin("floes and walls (i, -w)", err.msg) &&
+            occursin("(1, -1)", err.msg)
     end
 end
