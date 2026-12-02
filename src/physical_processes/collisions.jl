@@ -681,40 +681,87 @@ Returns the number of forces n and whether the floes should fuse (then n is 0), 
 negative code and `false` if the workspace is too small (`GOG.CLIP_TOO_SMALL`) or the
 clipping failed (`GOG.CLIP_FAILED`).
 """
-function floe_floe_interaction!(out::PairForces, ws::CollisionWorkspace,
-        floes::FixedWidthFloes{FT}, i, j, consts, Δt, max_overlap) where FT
+floe_floe_interaction!(out::PairForces, ws::CollisionWorkspace, floes::FixedWidthFloes{FT},
+    i, j, consts, Δt, max_overlap) where FT = _floe_interaction!(out, ws, floes, i, j,
+    floes.poly, _no_walls(FT)..., consts, Δt, max_overlap)
+
+#=
+The collision forces on floe i from floe j (j > 0), as `floe_floe_interaction!`, or from wall
+-j (j < 0, 1 to 4: north, south, east, west), as `floe_domain_element_interaction!` computes
+them for a floe and a `CollisionBoundary` or an `OpenBoundary`. The wall's polygon is
+`walls[-j, :, :]`, and `kinds[-j]` and `vals[-j]` say what it is (see `_walls`); for pairs,
+`walls` is any array of the type of `floes.poly`.
+
+One function does both, with a branch where they differ: which polygon the floe overlaps,
+whether the floes fuse (from the total area of the overlap) or the floe is removed (from its
+largest region, or for an open boundary any overlap at all), the force factor, the part of a
+normal force along a wall that is left out beyond the wall's edge
+(`_normal_direction_correct!`), and the friction against a wall that doesn't move. So the
+kernel that computes both has the clipping and the normal forces once: PoCL (the CPU backend)
+inlines every call into a kernel, and with a separate function for walls this kernel took it
+about 35 minutes to compile, instead of 8 to 10.
+
+Returns the number of forces n and the flag (then n is 0): whether the floes should fuse, or
+the floe should be removed. Or a negative code and `false`, as `floe_floe_interaction!`.
+=#
+@inline function _floe_interaction!(out::PairForces, ws::CollisionWorkspace,
+        floes::FixedWidthFloes{FT}, i, j, walls, kinds, vals, consts, Δt,
+        max_overlap) where FT
     k = ws.k
-    p1, p2 = _floe_poly(floes, i), _floe_poly(floes, j)
+    wall = j < 0
+    w = wall ? Int(-j) : 1
+    p1 = _floe_poly(floes, i)
+    p2 = wall ? GOG.ArrayPolygon(walls, w, 5) : _floe_poly(floes, j)
     n_regions = intersect_polys!(ws.regions, ws.lists, p1, p2)
     n_regions < 0 && return n_regions, false
-    total_area = zero(FT)
+    # The total area of the overlap, and its largest region
+    total_area, max_area = zero(FT), zero(FT)
     for r in 1:n_regions
-        total_area += area_poly(GOG.region(ws.regions, r), FT)
+        a = area_poly(GOG.region(ws.regions, r), FT)
+        total_area += a
+        if a > max_area
+            max_area = a
+        end
     end
-    total_area > 0 || return 0, false
-    # The floes overlap too much: they should fuse
-    if max(total_area/floes.area[i], total_area/floes.area[j]) > max_overlap
-        return 0, true
-    end
-    # Constant needed to calculate the forces
-    ih = floes.height[i]
-    ir = sqrt(floes.area[i])
-    jh = floes.height[j]
-    jr = sqrt(floes.area[j])
-    force_factor = if ir > FT(1e5) || jr > FT(1e5)
-        consts.E*min(ih, jh)/min(ir, jr)
+    # An open boundary removes a floe that overlaps it
+    wall && kinds[w] == _WALL_OPEN && return 0, total_area > 0
+    if wall
+        # The floe overlaps the wall too much: it should be removed
+        max_area > 0 || return 0, false
+        max_area/floes.area[i] > max_overlap && return 0, true
+        force_factor = consts.E * floes.height[i] / sqrt(floes.area[i])
     else
-        consts.E*(ih*jh)/(ih*jr+jh*ir)
+        # The floes overlap too much: they should fuse
+        total_area > 0 || return 0, false
+        if max(total_area/floes.area[i], total_area/floes.area[j]) > max_overlap
+            return 0, true
+        end
+        ih = floes.height[i]
+        ir = sqrt(floes.area[i])
+        jh = floes.height[j]
+        jr = sqrt(floes.area[j])
+        force_factor = if ir > FT(1e5) || jr > FT(1e5)
+            consts.E*min(ih, jh)/min(ir, jr)
+        else
+            consts.E*(ih*jh)/(ih*jr+jh*ir)
+        end
     end
     n = calc_elastic_forces!(out, ws, p1, p2, n_regions, force_factor)
     n < 0 && return n, false
-    # Add the friction at each force's point, from the floes' velocities there
+    # Add the friction at each force's point, from the velocities there
     o = out.k
     for r in 1:n
         px, py = out.point[o, r, 1], out.point[o, r, 2]
+        if wall  # beyond the wall's edge, only the part of the normal force across the wall
+            if (w == 1 && py >= vals[1]) || (w == 2 && py <= vals[2])
+                out.force[o, r, 1] = zero(FT)
+            elseif (w == 3 && px >= vals[3]) || (w == 4 && px <= vals[4])
+                out.force[o, r, 2] = zero(FT)
+            end
+        end
         nx, ny = out.force[o, r, 1], out.force[o, r, 2]
         iu, iv = _get_velocity(floes, i, px, py)
-        ju, jv = _get_velocity(floes, j, px, py)
+        ju, jv = wall ? (zero(FT), zero(FT)) : _get_velocity(floes, j, px, py)
         fx, fy = _calc_friction_force(iu, iv, ju, jv, nx, ny, ws.Δl[k, r], consts, Δt)
         out.force[o, r, 1] = nx + fx
         out.force[o, r, 2] = ny + fy
@@ -1174,13 +1221,17 @@ function _write_collision_pairs!(floes::FixedWidthFloes, i, parents, counts, off
 end
 
 #=
-The collision forces of every pair of floes that may collide, on a device
-(`FixedWidthFloes`).
+The collision forces of every pair of floes that may collide, and of every floe that may
+touch a wall, on a device (`FixedWidthFloes`).
 
-`floe_floe_interactions!` runs `floe_floe_interaction!` for every pair that
-`find_collision_pairs!` found, with one thread per pair, in one kernel, `_interaction!`. A
-pair is called a contact here: two floes that may touch. The clipping decides whether they
-overlap; those that don't get no forces.
+`_floe_interaction!` computes the forces of one pair of floes (i, j), or of a floe i and a
+wall (i, -w), as the CPU stores them (-1 to -4 for the north, south, east and west walls).
+Both are called a contact: a pair of floes, or a floe and a wall, that may touch. The
+clipping decides whether they overlap; those that don't get no forces.
+`floe_floe_interactions!` and `floe_domain_interactions!` run it for every pair that
+`find_collision_pairs!` found and every contact with a wall that `find_wall_contacts!` found,
+with one thread per contact, in the same kernel, `_interaction!`: a second kernel would take
+PoCL (the CPU backend) another 10 minutes to compile.
 
 A contact's thread needs scratch memory for the clipping while it runs: a row of a
 `CollisionWorkspace`, which is 16 to 90 KiB, depending on the floes' number of points. A row
@@ -1189,8 +1240,8 @@ for 55,000 pairs (40,000 floes). So the workspace has a fixed number of rows, an
 contacts are computed in batches of that size, one kernel launch per batch, which reuse the
 rows. Kernels on the same backend run in order, so a batch doesn't start before the previous
 one has finished with the rows. The results (the forces, their number, and a flag: whether
-the floes should fuse) are small and have a row per contact, because the next step needs
-all of them.
+the floes should fuse, or the floe should be removed) are small and have a row per contact,
+because the next step needs all of them.
 
 A contact can need more room than a row has (`GOG.CLIP_TOO_SMALL`): more intersection points,
 overlap regions or forces. The CPU code can't run out of room, as its arrays grow, so such
@@ -1205,10 +1256,12 @@ A contact whose overlap can't be computed (`GOG.CLIP_FAILED`, see `GOG.intersect
 =#
 
 #=
-Memory for `floe_floe_interactions!`, on the floes' device, with room for `max_contacts`
-contacts (pairs of floes). Make it once and pass it to each call, so that it doesn't
-allocate device memory, unless there are more contacts than it has room for or a contact
-needs more room than it has; then the call makes the arrays larger. Fields:
+Memory for `floe_floe_interactions!` or `floe_domain_interactions!`, on the floes' device,
+with room for `max_contacts` contacts (pairs of floes, or floes and walls). Make it once and
+pass it to each call, so that it doesn't allocate device memory, unless there are more
+contacts than it has room for or a contact needs more room than it has; then the call makes
+the arrays larger. Use one for the pairs and another for the walls: each call overwrites the
+results. Fields:
 - `collision`: the scratch memory of the contacts being computed, a `CollisionWorkspace` with
   `batch_size` rows
 - `retry`: the same for the contacts that are computed again with more room, with a row for
@@ -1216,12 +1269,16 @@ needs more room than it has; then the call makes the arrays larger. Fields:
 - `forces`: the forces of each contact, a `PairForces`
 - `n_forces`: for each contact, its number of forces, or a negative code (`GOG.CLIP_TOO_SMALL`,
   `GOG.CLIP_FAILED`)
-- `flags`: for each contact, whether the floes should fuse
+- `flags`: for each contact, whether the floes should fuse (pairs) or the floe should be
+  removed (walls)
 - `ids`: `1:max_contacts`, the contacts of the first pass
 - `retry_ids`: the contacts that are computed again, in its first elements
 - `host_n_forces`: `n_forces` copied to the host, to find the contacts that need more room
+- `walls`: the polygons of the north, south, east and west walls (`walls[w, :, :]`, 5 points
+  each), which `floe_domain_interactions!` copies from the domain
 =#
-mutable struct CollisionForceWorkspace{CW<:CollisionWorkspace, PF<:PairForces, IT1, BT1}
+mutable struct CollisionForceWorkspace{CW<:CollisionWorkspace, PF<:PairForces, IT1, BT1,
+        AT3<:AbstractArray{<:Any, 3}}
     collision::CW
     retry::CW
     forces::PF
@@ -1230,6 +1287,7 @@ mutable struct CollisionForceWorkspace{CW<:CollisionWorkspace, PF<:PairForces, I
     ids::IT1
     retry_ids::IT1
     host_n_forces::Vector{Int32}
+    walls::AT3
 end
 
 function CollisionForceWorkspace(floes::FixedWidthFloes{FT}; batch_size = 1024,
@@ -1243,7 +1301,7 @@ function CollisionForceWorkspace(floes::FixedWidthFloes{FT}; batch_size = 1024,
     ws = CollisionForceWorkspace(collision, retry,
         adapt(backend, PairForces(FT, 0, max_regions)), similar(floes.num_ghosts, 0),
         similar(floes.num_ghosts, Bool, 0), similar(floes.num_ghosts, 0),
-        similar(floes.num_ghosts, 0), Int32[])
+        similar(floes.num_ghosts, 0), Int32[], adapt(backend, zeros(FT, 4, 5, 2)))
     _resize_contacts!(ws, max_contacts)
     return ws
 end
@@ -1351,27 +1409,71 @@ normal force has no direction (see `_many_intersect_normal_force`).
     should fuse (`floe_floe_max_overlap` of the `CollisionSettings`)
 - `backend::KernelAbstractions.Backend`: backend to run the kernels on, e.g. `CPU()`
 """
-function floe_floe_interactions!(floes::FixedWidthFloes, pairs, consts, Δt, max_overlap,
-        backend; workspace = nothing)
+function floe_floe_interactions!(floes::FixedWidthFloes{FT}, pairs, consts, Δt, max_overlap,
+        backend; workspace = nothing) where FT
     npairs = size(pairs, 1)
     ws = _collision_force_workspace(workspace, floes, npairs)
-    npairs > 0 && _interactions!(ws, floes, pairs, consts, Δt, max_overlap, backend,
-        "pairs of floes (i, j)")
+    npairs > 0 && _interactions!(ws, floes, pairs, _no_walls(FT), consts, Δt, max_overlap,
+        backend, "pairs of floes (i, j)")
     results = (; forces = ws.forces, n_forces = view(ws.n_forces, 1:npairs),
         fuse = view(ws.flags, 1:npairs))
     return results, ws
 end
 
-#= Compute the `contacts` (pairs of floes) in batches, compute those that
+"""
+    floe_domain_interactions!(floes::FixedWidthFloes, contacts, domain, consts, Δt,
+        max_overlap, backend; workspace = nothing)
+
+The collision forces of every floe and wall `(i, -w)` in `contacts`, on `backend`: for each
+contact, the forces on floe `i` from wall `w` (1 to 4: north, south, east, west), as
+`floe_domain_element_interaction!` computes them for a floe and a `CollisionBoundary`, or
+whether the floe should be removed: because it overlaps the wall too much, or overlaps an
+`OpenBoundary` at all. `contacts` are those that [`find_wall_contacts!`](@ref) returns, an
+`n × 2` array on the device. With those contacts, these are the forces from the walls that
+`timestep_collisions!` computes (in `floe_domain_interaction!`) before it adds them to the
+floes. Moving boundaries and topography aren't ported to the device yet: a domain with them
+throws an `ArgumentError`.
+
+Returns the results and the workspace that holds them, as `floe_floe_interactions!`, but with
+`remove` in place of `fuse`. Use another workspace than for the pairs of floes. Throws an
+error if the overlap of a floe and a wall can't be computed.
+
+## _Positional arguments_
+- `floes::FixedWidthFloes`: the floes, on `backend`
+- `contacts::AbstractMatrix{<:Integer}`: the floes and walls, one per row, on `backend`
+- `domain::Domain`: the domain whose walls they are
+- `consts::Constants`: physical constants, with the floes' float type
+- `Δt`: the timestep, in seconds
+- `max_overlap`: the fraction of a floe's area that it can overlap a wall before it should be
+    removed (`floe_domain_max_overlap` of the `CollisionSettings`)
+- `backend::KernelAbstractions.Backend`: backend to run the kernels on, e.g. `CPU()`
+"""
+function floe_domain_interactions!(floes::FixedWidthFloes{FT}, contacts, domain::Domain,
+        consts, Δt, max_overlap, backend; workspace = nothing) where FT
+    walls = _walls(domain, FT)
+    ncontacts = size(contacts, 1)
+    ws = _collision_force_workspace(workspace, floes, ncontacts)
+    if ncontacts > 0
+        copyto!(ws.walls, _wall_coords(domain, FT))
+        _interactions!(ws, floes, contacts, walls, consts, Δt, max_overlap, backend,
+            "floes and walls (i, -w)")
+    end
+    results = (; forces = ws.forces, n_forces = view(ws.n_forces, 1:ncontacts),
+        remove = view(ws.flags, 1:ncontacts))
+    return results, ws
+end
+
+#= Compute the `contacts` (pairs of floes, or floes and walls) in batches, compute those that
 need more room again until they fit, and throw an error for those that can't be computed.
 `what` names the contacts in the errors. =#
-function _interactions!(ws, floes::FixedWidthFloes{FT}, contacts, consts, Δt, max_overlap,
-        backend, what) where FT
+function _interactions!(ws, floes::FixedWidthFloes{FT}, contacts, walls, consts, Δt,
+        max_overlap, backend, what) where FT
     ncontacts = size(contacts, 1)
     #= The kernel is compiled for the types of its arguments, which takes minutes, so these are
     always of the same types: the floes' float type, and the matrix that the contacts are in.
     FT(Δt) gives the same results as an integer Δt, which the friction converts to FT. =#
-    args = (_pair_matrix(contacts), consts, FT(Δt), FT(max_overlap), backend)
+    args = (_pair_matrix(contacts), ws.walls, walls..., consts, FT(Δt), FT(max_overlap),
+        backend)
     _interaction_batches!(ws, ws.collision, ws.ids, ncontacts, floes, args...)
     _check_contacts!(ws, ncontacts, backend)
     # rare: compute the contacts that need more room again, with twice the room, until they fit
@@ -1398,7 +1500,7 @@ function _interactions!(ws, floes::FixedWidthFloes{FT}, contacts, consts, Δt, m
     return
 end
 
-#= The pairs as an `Int32` matrix whose first rows they are, of the type that
+#= The pairs (or contacts) as an `Int32` matrix whose first rows they are, of the type that
 the pairs of `find_collision_pairs!` are in: the matrix that they're a view of, or else a
 copy (which allocates, but only for pairs that don't come from `find_collision_pairs!`). =#
 _pair_matrix(pairs::AbstractMatrix{Int32}) = pairs
@@ -1418,15 +1520,15 @@ end
 #= Compute the contacts `ids[1:n]` in batches of the rows of `collision`. Kernels on the same
 backend run in order, so a batch doesn't start before the previous one is done with the
 rows. =#
-function _interaction_batches!(ws, collision, ids, n, floes, contacts, consts, Δt,
-        max_overlap, backend)
+function _interaction_batches!(ws, collision, ids, n, floes, contacts, walls, kinds, vals,
+        consts, Δt, max_overlap, backend)
     rows = _nrows(collision)
     w = _PAIR_WORKGROUP_SIZE
     for first in 1:rows:n
         nb = min(rows, n - first + 1)
         launch_per_index!(_interaction!, backend, floes, cld(nb, w) * w, nb, ids, first,
-            contacts, collision, ws.forces, ws.n_forces, ws.flags, consts, Δt, max_overlap;
-            workgroup_size = w)
+            contacts, walls, kinds, vals, collision, ws.forces, ws.n_forces, ws.flags, consts,
+            Δt, max_overlap; workgroup_size = w)
     end
     return
 end
@@ -1447,15 +1549,16 @@ const _PAIR_WORKGROUP_SIZE = 64
 
 #= The forces of contact `ids[first + k - 1]`, using row k of `collision`, for k in 1:n; nothing
 for larger k, the threads that make the number of threads a multiple of the workgroup size.
-It's a plain function, run for every k by `_interaction_batches!`, so that it can be called
-without a kernel in tests. =#
-@inline function _interaction!(floes::FixedWidthFloes, k, n, ids, first, contacts, collision,
-        forces, n_forces, flags, consts, Δt, max_overlap)
+The contact is a pair of floes (i, j) if j > 0, and floe i and wall -j otherwise. It's a plain
+function, run for every k by `_interaction_batches!`, so that it can be called without a
+kernel in tests. =#
+@inline function _interaction!(floes::FixedWidthFloes, k, n, ids, first, contacts, walls,
+        kinds, vals, collision, forces, n_forces, flags, consts, Δt, max_overlap)
     k > n && return
     p = ids[first + k - 1]
-    m, f = @inline floe_floe_interaction!(PairForces(forces, p),
-        CollisionWorkspace(collision, k), floes, contacts[p, 1], contacts[p, 2], consts, Δt,
-        max_overlap)
+    i, j = contacts[p, 1], contacts[p, 2]
+    m, f = @inline _floe_interaction!(PairForces(forces, p), CollisionWorkspace(collision, k),
+        floes, i, j, walls, kinds, vals, consts, Δt, max_overlap)
     # m is small, so this doesn't need the check (and error) of a conversion to Int32
     n_forces[p] = m % Int32
     flags[p] = f
@@ -1501,6 +1604,151 @@ function _throw_failed(ws, contacts, ncontacts, what)
     failed = _contacts_with(ws, contacts, ncontacts, GOG.CLIP_FAILED)
     throw(ErrorException("The overlap of $(length(failed)) $what can't be computed: the \
         clipping failed, or the normal force has no direction, e.g. $(first(failed, 5))"))
+end
+
+#=
+The walls on the device: what each wall of a domain is, as `(kinds, vals)`, tuples with one
+element per wall (north, south, east, west), which kernels can take as arguments. `kinds`
+says what touching the wall does: nothing (`_WALL_NONE`, periodic boundaries, through which
+floes pass as ghosts), forces (`_WALL_COLLISION`) or removing the floe (`_WALL_OPEN`). `vals`
+is where the domain meets the wall (`val` of the boundary). Moving boundaries (mutable, so
+they can't be passed to a kernel) and topography aren't ported yet.
+=#
+const _WALL_NONE = Int32(0)
+const _WALL_COLLISION = Int32(1)
+const _WALL_OPEN = Int32(2)
+_wall_kind(::PeriodicBoundary) = _WALL_NONE
+_wall_kind(::CollisionBoundary) = _WALL_COLLISION
+_wall_kind(::OpenBoundary) = _WALL_OPEN
+_wall_kind(b::MovingBoundary) = throw(ArgumentError(
+    "moving boundaries aren't ported to the device yet ($(typeof(b)))"))
+function _walls(domain::Domain, ::Type{FT}) where FT
+    isempty(domain.topography) || throw(ArgumentError(
+        "topography isn't ported to the device yet"))
+    bounds = (domain.north, domain.south, domain.east, domain.west)
+    return map(_wall_kind, bounds), map(b -> FT(b.val), bounds)
+end
+# For pairs of floes, which don't use the walls: values of the same types
+_no_walls(::Type{FT}) where FT = ntuple(_ -> _WALL_NONE, 4), ntuple(_ -> zero(FT), 4)
+
+# The points of the walls' polygons, as `CollisionForceWorkspace.walls`, on the host
+function _wall_coords(domain::Domain, ::Type{FT}) where FT
+    coords = zeros(FT, 4, 5, 2)
+    for (w, b) in enumerate((domain.north, domain.south, domain.east, domain.west))
+        ring = GI.getexterior(b.poly)
+        GI.npoint(ring) == 5 || throw(ArgumentError("a wall's polygon doesn't have 5 points"))
+        for (q, pt) in enumerate(GI.getpoint(ring))
+            coords[w, q, 1], coords[w, q, 2] = FT(GI.x(pt)), FT(GI.y(pt))
+        end
+    end
+    return coords
+end
+
+#=
+Finding the floes that may touch a wall, on a device (`FixedWidthFloes`).
+
+As `floe_domain_interaction!`, a floe may touch the north wall if its centroid plus its rmax
+is north of the wall's edge, and so on. Only collision and open boundaries count: touching a
+periodic boundary does nothing. The steps are those of `find_collision_pairs!`: count the
+contacts of each floe, scan the counts (`_scan_total!`), and write the contacts. A floe's
+contacts are in the order of `floe_domain_interaction!` (north, south, east, west), so that
+its forces are added in the same order.
+=#
+
+#=
+Scratch memory for finding the floes that may touch a wall, with the capacity of `floes`, on
+the same device: the number of contacts per floe, its inclusive scan, AcceleratedKernels'
+scratch memory for the scan, a host buffer for the total, and the contacts (`contacts[k, 1]`
+is the floe, `contacts[k, 2]` minus the wall), with room for `max_contacts` contacts. Floes
+touch walls only along the domain's edges, so one contact per floe is plenty.
+=#
+struct WallContactWorkspace{IT1, IT2, W}
+    counts::IT1
+    offsets::IT1
+    scan::W
+    total::Vector{Int32}
+    contacts::IT2
+end
+
+function WallContactWorkspace(floes::FixedWidthFloes; max_contacts = capacity(floes))
+    counts = similar(floes.num_ghosts)
+    offsets = similar(counts)
+    scan = AK.workspace(AK.accumulate!, +, offsets, counts)
+    return WallContactWorkspace(counts, offsets, scan, zeros(Int32, 1),
+        similar(floes.ghosts, max_contacts, 2))
+end
+
+"""
+    find_wall_contacts!(floes::FixedWidthFloes, domain, backend; workspace = nothing)
+
+Find the floes `i` that may touch a wall `w` (1 to 4: north, south, east, west), on
+`backend`: those whose bounding circle reaches past the wall's edge, for collision and open
+boundaries (periodic boundaries don't act on floes). These are the walls for which
+`floe_domain_interaction!` calls `floe_domain_element_interaction!`, in the same order.
+Moving boundaries and topography aren't ported to the device yet: a domain with them throws
+an `ArgumentError`.
+
+Returns the contacts and the workspace that holds them, as `find_collision_pairs!` returns
+pairs: a view with one row per contact, `contacts[k, 1]` the floe and `contacts[k, 2] = -w`
+(the CPU's index of the wall), in order of the floe and then of the wall. `workspace` is a
+`WallContactWorkspace` for the capacity of `floes`, made if not given, and returned with a
+larger `contacts` array if needed. This waits for the kernels to finish.
+"""
+function find_wall_contacts!(floes::FixedWidthFloes{FT}, domain::Domain, backend;
+        workspace = nothing) where FT
+    kinds, vals = _walls(domain, FT)
+    floes.n_floes == 0 && return view(floes.ghosts, 1:0, 1:2), workspace
+    ws = _wall_contact_workspace(workspace, floes)
+    fill!(ws.counts, 0)
+    launch_per_floe!(_count_wall_contacts!, backend, floes, kinds, vals, ws.counts)
+    # the counts of the spare rows are zero, so the last element of the scan is the total
+    ncontacts = _scan_total!(ws.offsets, ws.counts, ws.scan, ws.total, backend)
+    if ncontacts > size(ws.contacts, 1)
+        # rare: make room for the contacts and 25% more
+        contacts = similar(ws.contacts, ncontacts + cld(ncontacts, 4), 2)
+        ws = WallContactWorkspace(ws.counts, ws.offsets, ws.scan, ws.total, contacts)
+    end
+    launch_per_floe!(_write_wall_contacts!, backend, floes, kinds, vals, ws.counts,
+        ws.offsets, ws.contacts)
+    KernelAbstractions.synchronize(backend)
+    return view(ws.contacts, 1:ncontacts, 1:2), ws
+end
+
+# The given workspace if it fits the capacity of floes and is on their backend, else a new one
+function _wall_contact_workspace(workspace, floes)
+    if isnothing(workspace) || length(workspace.counts) != capacity(floes) ||
+            !(workspace.counts isa typeof(floes.num_ghosts))
+        return WallContactWorkspace(floes)
+    end
+    return workspace
+end
+
+#= The walls that floe i may touch, as `floe_domain_interaction!` tests them, in its order; the
+contacts are stored from row `row + 1` of `contacts` (not with `contacts = nothing`). Returns
+their number. =#
+@inline function _wall_contacts!(contacts, floes::FixedWidthFloes, i, kinds, vals, row)
+    cx, cy, r = floes.centroid[i, 1], floes.centroid[i, 2], floes.rmax[i]
+    n = Int32(0)
+    for w in 1:4
+        kinds[w] == _WALL_NONE && continue
+        reaches = w == 1 ? cy + r > vals[1] : w == 2 ? cy - r < vals[2] :
+            w == 3 ? cx + r > vals[3] : cx - r < vals[4]
+        if reaches
+            n += Int32(1)
+            _store_pair!(contacts, row + n, i, -w)
+        end
+    end
+    return n
+end
+function _count_wall_contacts!(floes::FixedWidthFloes, i, kinds, vals, counts)
+    counts[i] = _wall_contacts!(nothing, floes, i, kinds, vals, Int32(0))
+    return
+end
+function _write_wall_contacts!(floes::FixedWidthFloes, i, kinds, vals, counts, offsets,
+        contacts)
+    counts[i] == 0 && return
+    _wall_contacts!(contacts, floes, i, kinds, vals, offsets[i] - counts[i])
+    return
 end
 
 """

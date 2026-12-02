@@ -316,9 +316,10 @@ collide, in a kernel (`floe_floe_interactions!`).
     function _host_interactions(fwf, pairs, consts, max_overlap)
         ws = Subzero.CollisionForceWorkspace(fwf; batch_size = 1,
             max_contacts = size(pairs, 1), max_ipoints = 64, max_regions = 8)
+        no_walls = Subzero._no_walls(eltype(fwf.area))
         for p in axes(pairs, 1)
-            Subzero._interaction!(fwf, 1, 1, ws.ids, p, pairs, ws.collision, ws.forces,
-                ws.n_forces, ws.flags, consts, Δt, max_overlap)
+            Subzero._interaction!(fwf, 1, 1, ws.ids, p, pairs, ws.walls, no_walls...,
+                ws.collision, ws.forces, ws.n_forces, ws.flags, consts, Δt, max_overlap)
         end
         return ws.n_forces, ws.flags, ws.forces
     end
