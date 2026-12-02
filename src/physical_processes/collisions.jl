@@ -1937,7 +1937,16 @@ function timestep_collisions!(
             end
         end
     end
-    # Calculate total on parents by summing interactions on parent and children
+    #= Calculate total on parents by summing interactions on parent and children
+
+    TODO: bug, to be discussed with the original developers (the GPU port keeps this
+    behaviour until then): forces from walls are added twice. A floe that crosses a periodic
+    boundary next to a collision boundary (e.g. the east edge, next to the north wall) and its
+    ghost both overlap the wall by the same area, because the walls' polygons reach past the
+    domain's corners. Both get the wall's forces in `floe_domain_interaction!`, and the
+    ghost's are added to the floe here, so the floe gets them twice (checked: exactly twice
+    the force and torque). Pairs of floes don't have this problem, because `collide_pairs`
+    skips a ghost's repeated collisions. =#
     for i in 1:n_init_floes
         if !isempty(floes.ghosts[i])
             for g in floes.ghosts[i]
