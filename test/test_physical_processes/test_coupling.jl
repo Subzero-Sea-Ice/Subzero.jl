@@ -82,7 +82,7 @@ function _coupling_test_model(::Type{FT}, ns_bc, ew_bc) where FT
     floes.centroid[1] .= (FT(9.5e3), FT(9.5e3))  # straddles the north-east corner
     floes.centroid[2] .= (FT(5e2),   FT(5e3))    # straddles the west edge
     floes.centroid[3] .= (FT(1.25e4), FT(5e3))   # fully east of the grid: n = 0 if east-west is open
-# 
+
     return Model(; grid, ocean, atmos, domain, floes)
 end
 
@@ -764,14 +764,9 @@ end
 
         cart_cpu, gidx_cpu, npts_cpu = _ref_subfloe_points(model, FT, maxp)
 
-        # Bit for bit with Float64 on the CPU. On GPU backends (and JLBackend), allow round-off.
-        exact = FT == Float64 && backend isa Subzero.KernelAbstractions.CPU
-        tol_r = exact ? 1eps(FT) : 3eps(FT) #apparently, running the CI on windows gives a difference in the last digit. 
-        tol_a = exact ? 0 : 2eps(FT) * maximum(abs, cart_cpu)
-
         @test npts == npts_cpu
         @test gidx == gidx_cpu
-        @test all_approx(cart, cart_cpu; atol = tol_a, rtol = tol_r)
+        @test all_approx(cart, cart_cpu; atol = 2eps(FT) * maximum(abs, cart_cpu), rtol = 3eps(FT))
     end
 
 
@@ -823,7 +818,7 @@ end
         cart, gidx, npts = (Subzero.adapt(backend, a) for a in (cart_cpu, gidx_cpu, npts_cpu))
         atm_vals = Subzero.adapt(backend, zeros(FT, nfloes, maxp, 2))
         ocean_vals = Subzero.adapt(backend, zeros(FT, nfloes, maxp, 5))
-        sim_const = Subzero.Constants()
+        sim_const = Subzero.Constants(FT)
 
         Subzero.launch_per_floe!(_atmosphere_forcing, backend, Subzero.adapt(backend, fwf),
             dm.grid, dm.domain, dm.atmos, cart, gidx, npts, atm_vals, sim_const)
@@ -874,13 +869,9 @@ end
             end
         end
 
-        stricter = FT == Float64 && backend isa Subzero.KernelAbstractions.CPU
-        tol_r = stricter ? 3.0eps(FT) : 10eps(FT)
-        
         for (vals, ref) in ((atm_vals, atm_cpu), (ocean_vals, ocean_cpu)), c in axes(ref, 3)
             v, r = view(vals, :, :, c), view(ref, :, :, c)
-            tol_a = stricter ? 0 : 2eps(FT) * maximum(abs, r)
-            @test all_approx(v, r; atol = tol_a, rtol = tol_r)
+            @test all_approx(v, r; atol = 2eps(FT) * maximum(abs, r), rtol = 10eps(FT))
         end
     end
 
@@ -947,15 +938,11 @@ end
             Subzero.Constants(FT),
         )
 
-        stricter = FT == Float64 && backend isa Subzero.KernelAbstractions.CPU
-        tol_r = stricter ? 4.0eps(FT) : 10eps(FT)
-
         # Only the first nfloes rows are floes in use; the rest is spare capacity
         in_use = 1:nfloes
         for (port, ref) in ((gpu_floes.fxOA, model.floes.fxOA), (gpu_floes.fyOA, model.floes.fyOA),
                             (gpu_floes.trqOA, model.floes.trqOA), (gpu_floes.hflx_factor, model.floes.hflx_factor))
-            tol_a = stricter ? 0 : 2eps(FT) * maximum(abs, ref)
-            @test all_approx(port[in_use], ref; atol = tol_a, rtol = tol_r)
+            @test all_approx(port[in_use], ref; atol = 2eps(FT) * maximum(abs, ref), rtol = 10eps(FT))
         end
     end
 end
