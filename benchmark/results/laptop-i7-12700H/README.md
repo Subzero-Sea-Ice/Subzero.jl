@@ -5,12 +5,12 @@ Made by `summarize.jl` from the results files in this folder: don't edit by hand
 
 | step | ported | baseline 1 thread | baseline 12 threads | current CPU 1 thread | current CPU 12 threads | current CUDA Float64 | current CUDA Float32 | speedup | share of timestep | check | measured |
 |---|:-:|--:|--:|--:|--:|--:|--:|--:|--:|:-:|---|
-| [`timestep_sim!` (whole timestep)](../../steps/00_timestep_sim.md) | partly | 37,420 | 19,680 | 35,400 | 19,530 | 22,570 | – | 1.01× | 100% | ✓ | 2026-12-07 `f4df7d5` |
-| [`add_ghosts!` and removing the ghosts](../../steps/10_ghosts.md) | no | 14.2 | 15.5 | 14.2 | 16.0 | – | – | – | <1% | ✓ | 2026-12-07 `f4df7d5` |
+| [`timestep_sim!` (whole timestep)](../../steps/00_timestep_sim.md) | partly | 37,420 | 19,680 | 43,240 | 19,570 | 20,090 | – | 1.01× | 100% | ✓ | 2026-12-07 `19188a9` |
+| [`add_ghosts!` and removing the ghosts](../../steps/10_ghosts.md) | yes | 14.2 | 15.5 | 2.78 | 1.12 | 0.49 | 0.50 | 31.5× | <1% | ✓ | 2026-12-07 `19188a9` |
 | [`timestep_collisions!`](../../steps/20_collisions.md) | no | 32,090 | 10,660 | 35,370 | 10,870 | – | – | – | 54% | ✓ | 2026-12-07 `f4df7d5` |
 | [`timestep_ridging_rafting!`](../../steps/30_ridging_rafting.md) | no | 2,704 | 4,725 | 3,347 | 4,911 | – | – | – | 24% | ✓ | 2026-12-07 `f4df7d5` |
 | [`timestep_coupling!`](../../steps/40_coupling.md) | no | 7,662 | 7,945 | 7,622 | 7,963 | – | – | – | 40% | ✓ | 2026-12-07 `f4df7d5` |
-| [`timestep_floe_properties!`](../../steps/50_floe_properties.md) | yes | 254 | 43.5 | 61.5 | 9.66 | 6.66 | 1.74 | 6.53× | <1% | ✓ | 2026-12-07 `f4df7d5` |
+| [`timestep_floe_properties!`](../../steps/50_floe_properties.md) | yes | 254 | 43.5 | 56.7 | 10.1 | 6.65 | 1.89 | 6.53× | <1% | ✓ | 2026-12-07 `19188a9` |
 | [fracture check (`determine_fractures`, part of `fracture_floes!`)](../../steps/60_fracture_check.md) | no | 126 | 139 | 129 | 144 | – | – | – | 1% | ✓ | 2026-12-07 `f4df7d5` |
 | [`fracture_floes!` (including the fracture check)](../../steps/70_fracture_floes.md) | no | 170 | 160 | 171 | 176 | – | – | – | 1% | – | 2026-12-07 `f4df7d5` |
 | [`timestep_welding!`](../../steps/80_welding.md) | no | 794 | 684 | 779 | 669 | – | – | – | 3% | ✓ | 2026-12-07 `f4df7d5` |
