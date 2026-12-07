@@ -56,7 +56,7 @@ domain, with the same settings: periodic boundaries, shear ocean flow (0 → 0.5
 `SubGridPointsGenerator(npoint_per_cell = 2)`, `rng = Xoshiro(1)`; collisions, coupling and
 simplification on, fractures, ridging/rafting and welding off. Instead of 50 floes on
 1e5 × 1e5 m, it asks for `nfloes = 10_000` on 1.416e6 × 1.416e6 m (same density, so the
-same floe size) and gets **10,029 floes** with 7.0 vertices on average. It then runs 100
+same floe size) and gets **10,021 floes** with 7.0 vertices on average. It then runs 100
 timesteps so that velocities, forces and interactions are realistic (2.4 interactions per floe
 on average, at most 7), and saves the floe fields as plain arrays in `floes_10k.jld2`, so
 both Subzero versions load exactly the same floes.
@@ -72,7 +72,7 @@ The file is 90 MB and not committed: make it with `run.sh` (or ask for it), chec
 making it there.
 
 **Size.** Typical simulations have 100,000 to 1,000,000 floes. The default is **100,000
-floes**: the 10,029-floe field copied 10 times, each shifted by `Lx` in x, with the grid,
+floes**: the 10,021-floe field copied 10 times, each shifted by `Lx` in x, with the grid,
 periodic domain and shear flow copied the same way (`make_model` in `lib/input.jl`), so the
 density stays realistic. Set `BENCH_SIZES` for other sizes, e.g. 1,000,000 on an HPC system
 (see [Memory use](#memory-use)).
