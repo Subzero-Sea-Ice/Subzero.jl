@@ -1047,16 +1047,14 @@ function add_floe_ghosts!(
     n == 0 && return floes, workspace
     axis = _ghost_axis(max_boundary)
     min_val, max_val = min_boundary.val, max_boundary.val
-    min_ext = GI.extent(min_boundary.poly)
-    max_ext = GI.extent(max_boundary.poly)
     workspace = _ghost_workspace(workspace, floes)
-    total = _count_ghosts(floes, axis, min_val, max_val, min_ext, max_ext, backend, workspace)
+    total = _count_ghosts(floes, axis, min_val, max_val, backend, workspace)
     total == 0 && return floes, workspace
     if n + total > capacity(floes)
         # rare: make room for the ghosts and 25% more, and count again with a new workspace
         floes = with_capacity(floes, n + total + cld(n + total, 4))
         workspace = GhostWorkspace(floes)
-        _count_ghosts(floes, axis, min_val, max_val, min_ext, max_ext, backend, workspace)
+        _count_ghosts(floes, axis, min_val, max_val, backend, workspace)
     end
     L = max_val - min_val
     ws = workspace
@@ -1090,10 +1088,10 @@ Count the ghosts each floe needs into `workspace.counts` and scan them into
 `workspace.offsets`. Returns the total number of ghosts. The counts of the spare rows are
 zero, so the last element of the scan is the total.
 =#
-function _count_ghosts(floes, axis, min_val, max_val, min_ext, max_ext, backend, workspace)
+function _count_ghosts(floes, axis, min_val, max_val, backend, workspace)
     fill!(workspace.counts, 0)
-    launch_per_floe!(_count_ghosts!, backend, floes, workspace.counts, axis, min_val, max_val,
-        min_ext, max_ext)
+    launch_per_floe!(_count_ghosts!, backend, floes, workspace.counts, axis, min_val, max_val)
+    
     # the scan may run on the host's threads, so the kernel must have finished
     KernelAbstractions.synchronize(backend)
     AK.accumulate!(+, workspace.offsets, workspace.counts; workspace = workspace.scan)
@@ -1103,29 +1101,42 @@ function _count_ghosts(floes, axis, min_val, max_val, min_ext, max_ext, backend,
 end
 
 #=
-The number of ghosts that floe `i` needs: if an active parent floe overlaps the boundary
-that it may cross, it needs a ghost of itself and of each of its ghosts.
-Every vertex is within `rmax` of the centroid, so a floe can only overlap a boundary if its
-centroid is within `rmax` of it. Therefore a quick test is performed to exclude some
-polygons from the (more expensive) intersection test.
+The number of ghosts that floe `i` needs: if an active parent floe crosses a boundary
+that it may cross (i.e. periodic), it needs a ghost of itself and of each of its ghosts.
+Every vertex is within `rmax` of the centroid, so a floe can only cross a boundary if its
+centroid is within `rmax` of it. A quick test checks this first.
+
+A floe "crosses the boundary" if one of its vertices is strictly beyond it.
 
 Note that a floe that is wider than the domain (i.e. crosses both boundaries) would not
 be handled properly (although it would not be realistic, in any case).
 =#
-function _count_ghosts!(floes::FixedWidthFloes, i, counts, axis, min_val, max_val, min_ext, max_ext)
+function _count_ghosts!(floes::FixedWidthFloes, i, counts, axis, min_val, max_val)
     (floes.status[i] == Int32(active) && floes.ghost_id[i] == 0) || return
     c = floes.centroid[i, axis]
     r = floes.rmax[i]
     if c - r < min_val
-        GOG.interiors_intersect(_floe_poly(floes, i), min_ext) || return
+        _any_vertex_satisfies(<(min_val), _floe_poly(floes, i), axis) || return
     elseif c + r > max_val
-        GOG.interiors_intersect(_floe_poly(floes, i), max_ext) || return
+        _any_vertex_satisfies(>(max_val), _floe_poly(floes, i), axis) || return
     else
         return
     end
     counts[i] = floes.num_ghosts[i] + Int32(1)
     return
 end
+
+#=
+Returns whether the coordinate `axis` (1: x, 2: y) of any vertex of polygon `p` satisfies
+the check given by `f`.
+=#
+@inline function _any_vertex_satisfies(f, p::GOG.ArrayPolygon, axis)
+    for j in 1:GOG.npoint(p)
+        f(GOG.getpoint(p, j)[axis]) && return true
+    end
+    return false
+end
+
 
 #=
 Plan the ghosts of floe `i` in the rows that the scan gave it: copies
