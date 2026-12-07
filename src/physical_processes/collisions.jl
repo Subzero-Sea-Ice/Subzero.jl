@@ -974,12 +974,20 @@ Each pass:
    last ghost if its centroid is outside of the domain.
 =#
 
-#=
-Scratch memory for adding ghosts to floes with the capacity of `floes`, on the same device:
-the number of new ghosts per floe, its inclusive scan, AcceleratedKernels' scratch memory
-for the scan, a host buffer for the total, and per new ghost its source row, ghost id, and
-shift. Make it once and pass it to `add_ghosts!` so that it doesn't allocate device memory.
-=#
+"""
+    GhostWorkspace(floes::FixedWidthFloes)
+
+Scratch memory for [`add_ghosts!`](@ref) on a device, for floes with the capacity of
+`floes`, on the same backend. `add_ghosts!` creates one if it isn't given one, and returns
+it (that should then be passed to any subsequent calls so that no new allocations of
+device memory happen. Alternatively, a `GhostWorkspace` may be made in advance, allocating
+that memory before the simulation starts. A workspace only fits floes with the same
+capacity (if not enough, `add_ghosts!` makes a new one).
+
+It holds the number of new ghosts per floe and their scan, the scan's scratch memory, a host
+buffer for the total, and the source row, ghost id and shift of each new ghost. The fields
+are internal.
+"""
 struct GhostWorkspace{IT1, AT1, W}
     counts::IT1
     offsets::IT1
@@ -1007,9 +1015,9 @@ of their parents. `domain` must have the float type of the floes, as the kernels
 convert its values.
 
 Returns the floes with the ghosts in use (see `set_n_floes`) and the workspace that fits
-them (`nothing` if none was given and none was needed). `workspace` is a `GhostWorkspace`
-for the capacity of `floes`, made if not given. This waits for the kernels to finish,
-because the number of ghosts is needed on the host.
+them (`nothing` if none was given and none was needed). `workspace` is a
+[`GhostWorkspace`](@ref) for the capacity of `floes`, created here if not already given.
+Waits for the kernels to finish, because the number of ghosts is needed on the host.
 
 The returned floes share the arrays of `floes` unless they had to be made larger (see
 `with_capacity`). Either way, replace `floes` with the returned floes, and pass the returned
