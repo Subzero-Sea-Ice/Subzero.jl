@@ -1091,8 +1091,7 @@ zero, so the last element of the scan is the total.
 function _count_ghosts(floes, axis, min_val, max_val, backend, workspace)
     fill!(workspace.counts, 0)
     launch_per_floe!(_count_ghosts!, backend, floes, workspace.counts, axis, min_val, max_val)
-    
-    # the scan may run on the host's threads, so the kernel must have finished
+    # The scan may run on the host's threads, so the kernel must have finished
     KernelAbstractions.synchronize(backend)
     AK.accumulate!(+, workspace.offsets, workspace.counts; workspace = workspace.scan)
     last = length(workspace.offsets)
@@ -1136,7 +1135,6 @@ the check given by `f`.
     end
     return false
 end
-
 
 #=
 Plan the ghosts of floe `i` in the rows that the scan gave it: copies
