@@ -15,23 +15,7 @@ const SAVED_FIELDS = (
 const INPUT = Ref{Dict{String, Any}}()
 function input()
     isassigned(INPUT) && return INPUT[]
-    d = load(INFILE)
-    # Input files made before make_input.jl saved them have no grid spacing or subfloe
-    # points. The subfloe points of a SubGridPointsGenerator don't depend on the rng, so they
-    # can be made again from the polygons.
-    get!(d, "Δgrid", 2e3)
-    get!(d, "npoint_per_cell", 2)
-    if !haskey(d, "x_subfloe_points")
-        generator = SubGridPointsGenerator(Float64; Δg = d["Δgrid"] / d["npoint_per_cell"])
-        points = map(d["coords"], d["centroid"], d["area"]) do coords, centroid, area
-            poly = make_polygon([[collect(c) for c in coords]])
-            x, y, _ = Subzero.generate_subfloe_points(generator, poly, centroid, area, Subzero.Status(), Xoshiro(1))
-            (x, y)
-        end
-        d["x_subfloe_points"] = first.(points)
-        d["y_subfloe_points"] = last.(points)
-    end
-    INPUT[] = d
+    INPUT[] = load(INFILE)
 end
 
 nsaved() = length(input()["coords"])

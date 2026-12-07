@@ -3,7 +3,7 @@
 `timestep_sim!` is being ported to KernelAbstractions kernels one step at a time (see
 `AGENTS.md`). These benchmarks measure every step of a timestep with:
 
-- **baseline**: Subzero before the GPU work (`main` at ae96ff2), on the CPU with Julia threads.
+- **baseline**: Subzero before the GPU work (`main` at 017ecf2), on the CPU with Julia threads.
   It doesn't change, so it runs once per machine.
 - **current**: the checked-out Subzero, on the CPU backend and on NVIDIA (CUDA.jl) or AMD
   (AMDGPU.jl) GPUs. Steps that aren't ported run the same CPU code as the baseline.
@@ -61,13 +61,11 @@ timesteps so that velocities, forces and interactions are realistic (2.4 interac
 on average, at most 7), and saves the floe fields as plain arrays in `floes_10k.jld2`, so
 both Subzero versions load exactly the same floes.
 
-**Reproducibility.** `run.sh` makes the input with 1 thread and the baseline, and
-`make_input.jl` seeds the global rng, so a machine makes the same file every time. With more
-threads, the spin-up depends on the order in which threads get a lock in
-`timestep_collisions!`; with the current code, the input would change with every commit that
-changes round-off; and before Subzero passes its `rng` to `GO.voronoi`, the tesselation uses
-the global rng. Other package versions or CPUs can still change the last bits, which the
-spin-up amplifies. So every result records the first 12 hex digits of the input's SHA-256
+**Reproducibility.** `run.sh` makes the input with 1 thread and the baseline, so a machine
+makes the same file every time. With more threads, the spin-up depends on the order in which
+threads get a lock in `timestep_collisions!`, and with the current code, the input would
+change with every commit that changes round-off. Other package versions or CPUs can still
+change the last bits, which the spin-up amplifies. So every result records the first 12 hex digits of the input's SHA-256
 (`input`), and each machine's table says if it isn't the reference input (`2f2e3e6e9230`).
 The file is 90 MB and not committed: make it with `run.sh` (or ask for it), check
 `sha256sum floes_10k.jld2`, and copy it to the work directory of other machines rather than
@@ -169,7 +167,7 @@ node (18 cores, one A100); see the comments in the script.
 
 `setup.sh` adds CUDA.jl to the current environment if `nvidia-smi` is found and AMDGPU.jl if
 `rocminfo` or `rocm-smi` is; choose with `BENCH_GPU` (e.g. `BENCH_GPU=AMDGPU`, or `""` for
-none). Its second argument is the baseline commit (default ae96ff2).
+none). Its second argument is the baseline commit (default 017ecf2).
 
 The benchmarks use AMDGPU.jl's default memory pool. Since AMDGPU 2.11, the default pool on
 Linux can be shared with other processes (for GPU-aware MPI), but allocating from it is much
@@ -260,7 +258,7 @@ Several steps are ported at the same time, so:
    julia benchmark/summarize.jl && git add benchmark/README.md benchmark/results/*/README.md
    ```
 
-3. The baseline is pinned to ae96ff2, not `main`, which gets the GPU code. Its results are
+3. The baseline is pinned to 017ecf2, not `main`, which gets the GPU code. Its results are
    committed, so a PR only runs the current code of its step on a machine with baseline
    results.
 4. Without the reference machine, run `BENCH_MACHINE=<name> BENCH_STEPS=<step> run.sh`, which

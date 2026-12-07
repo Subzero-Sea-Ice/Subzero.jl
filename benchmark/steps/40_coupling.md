@@ -8,8 +8,3 @@ The baseline doesn't use threads: it takes the same time with 1 and 20 threads (
 [CPU cores](../README.md#cpu-cores)).
 
 Correctness check: `fxOA`, `fyOA`, `trqOA` and `hflx_factor` of 1,000 floes.
-
-The input files made before `make_input.jl` saved the subfloe points don't have them. Then
-`lib/input.jl` makes them again from the floes' polygons. These points are in the floes'
-current orientation instead of their orientation when they were made, which doesn't matter
-for the time.

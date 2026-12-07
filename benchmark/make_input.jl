@@ -41,8 +41,6 @@ atmos = Atmos(; u = 0.0, v = 0.0, temp = -1.0, grid)
 floe_settings = FloeSettings(subfloe_point_generator = SubGridPointsGenerator(; grid, npoint_per_cell))
 floe_generator = VoronoiTesselationFieldGenerator(; nfloes = NFLOES, concentrations = [0.75], hmean, Δh)
 @info "Generating floe field" NFLOES Lx
-# Before Subzero passes the rng to GO.voronoi, the Voronoi tesselation uses the global rng
-Random.seed!(1)
 @time floe_arr = initialize_floe_field(FT; generator = floe_generator, domain, rng = Xoshiro(1), floe_settings)
 @info "Generated floes" length(floe_arr)
 
