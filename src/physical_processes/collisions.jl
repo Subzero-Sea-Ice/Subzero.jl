@@ -1091,8 +1091,7 @@ zero, so the last element of the scan is the total.
 function _count_ghosts(floes, axis, min_val, max_val, backend, workspace)
     fill!(workspace.counts, 0)
     launch_per_floe!(_count_ghosts!, backend, floes, workspace.counts, axis, min_val, max_val)
-    # The scan may run on the host's threads, so the kernel must have finished
-    KernelAbstractions.synchronize(backend)
+    # no synchronize needed here: GPU kernels run in order, and CPU launches wait
     AK.accumulate!(+, workspace.offsets, workspace.counts; workspace = workspace.scan)
     last = length(workspace.offsets)
     copyto!(workspace.total, 1, workspace.offsets, last, 1)
