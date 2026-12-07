@@ -36,6 +36,5 @@ import GeoInterface as GI
 include("types.jl")
 include("geointerface.jl")
 include("transformations/transform.jl")
-include("methods/geom_relations/interiors_intersect.jl")
 
 end

@@ -199,5 +199,4 @@ GeometryOpsGPU.getpoint
 GeometryOpsGPU.transform!
 GeometryOpsGPU.Translate
 GeometryOpsGPU.RotateTranslate
-GeometryOpsGPU.interiors_intersect
 ```
