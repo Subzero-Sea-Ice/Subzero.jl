@@ -135,6 +135,7 @@ floe_domain_interaction!
 floe_domain_element_interaction!
 update_boundaries!
 add_ghosts!
+GhostWorkspace
 ```
 
 ### Coupling Methods
@@ -188,4 +189,15 @@ calc_strain!
 ```@docs
 launch_per_floe!
 per_floe_kernel!
+```
+
+### GeometryOpsGPU
+```@docs
+GeometryOpsGPU
+GeometryOpsGPU.ArrayPolygon
+GeometryOpsGPU.npoint
+GeometryOpsGPU.getpoint
+GeometryOpsGPU.transform!
+GeometryOpsGPU.Translate
+GeometryOpsGPU.RotateTranslate
 ```
