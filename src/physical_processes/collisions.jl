@@ -980,9 +980,9 @@ Each pass:
 Scratch memory for [`add_ghosts!`](@ref) on a device, for floes with the capacity of
 `floes`, on the same backend. `add_ghosts!` creates one if it isn't given one, and returns
 it (that should then be passed to any subsequent calls so that no new allocations of
-device memory happen. Alternatively, a `GhostWorkspace` may be made in advance, allocating
+device memory happen). Alternatively, a `GhostWorkspace` may be made in advance, allocating
 that memory before the simulation starts. A workspace only fits floes with the same
-capacity (if not enough, `add_ghosts!` makes a new one).
+capacity, backend and float type (otherwise, `add_ghosts!` makes a new one).
 
 It holds the number of new ghosts per floe and their scan, the scan's scratch memory, a host
 buffer for the total, and the source row, ghost id and shift of each new ghost. The fields
@@ -1083,9 +1083,12 @@ It is passed to the kernels as a number.
 _ghost_axis(::PeriodicBoundary{<:Union{East, West}}) = 1
 _ghost_axis(::PeriodicBoundary{<:Union{North, South}}) = 2
 
-# The given workspace if it fits the capacity of floes, else a new one
+#= The given workspace if it fits the floes (their capacity, backend and float type), else a
+new one. The backend and float type are those of the workspace's arrays. =#
 function _ghost_workspace(workspace, floes)
-    if isnothing(workspace) || length(workspace.counts) != capacity(floes)
+    if isnothing(workspace) || length(workspace.counts) != capacity(floes) ||
+            !(workspace.counts isa typeof(floes.num_ghosts)) ||
+            !(workspace.shifts isa typeof(floes.rmax))
         return GhostWorkspace(floes)
     end
     return workspace
