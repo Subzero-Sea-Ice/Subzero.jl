@@ -504,6 +504,9 @@ end
 If the floe interacts with the domain, update the floe accordingly. Dispatches
 on different boundary types and topography elements within the domain.
 
+A ghost floe interacts only with the topography elements, not with the boundaries:
+its parent's interactions with the boundaries already include those of the ghost.
+
 ## _Positional arguments_
 - `floe::Floe`: floe interacting with element
 - $DOMAIN_DEF
@@ -524,46 +527,51 @@ function floe_domain_interaction!(
     sbound = domain.south
     ebound = domain.east
     wbound = domain.west
-
-    if centroid[2] + rmax > nbound.val
-        floe_domain_element_interaction!(
-            floe,
-            nbound,
-            -1,  # north wall index
-            consts,
-            Δt,
-            max_overlap,
-        )
-    end
-    if centroid[2] - rmax < sbound.val
-        floe_domain_element_interaction!(
-            floe,
-            sbound,
-            -2,  # south wall index
-            consts,
-            Δt,
-            max_overlap,
-        )
-    end
-    if centroid[1] + rmax > ebound.val
-        floe_domain_element_interaction!(
-            floe,
-            ebound,
-            -3,  # east wall index
-            consts,
-            Δt,
-            max_overlap,
-        )
-    end
-    if centroid[1] - rmax < wbound.val
-        floe_domain_element_interaction!(
-            floe,
-            wbound,
-            -4,  # west wall index
-            consts,
-            Δt,
-            max_overlap,
-        )
+    #= Only floes that aren't ghosts interact with the boundaries. A ghost exists only
+    through a periodic boundary, and the other boundaries' polygons reach past the domain's
+    corners, so both the ghost and its parent overlap them by the same area. This would
+    cause the parent floe to experience twice the force it should. =#
+    if floe.ghost_id == 0
+        if centroid[2] + rmax > nbound.val
+            floe_domain_element_interaction!(
+                floe,
+                nbound,
+                -1,  # north wall index
+                consts,
+                Δt,
+                max_overlap,
+            )
+        end
+        if centroid[2] - rmax < sbound.val
+            floe_domain_element_interaction!(
+                floe,
+                sbound,
+                -2,  # south wall index
+                consts,
+                Δt,
+                max_overlap,
+            )
+        end
+        if centroid[1] + rmax > ebound.val
+            floe_domain_element_interaction!(
+                floe,
+                ebound,
+                -3,  # east wall index
+                consts,
+                Δt,
+                max_overlap,
+            )
+        end
+        if centroid[1] - rmax < wbound.val
+            floe_domain_element_interaction!(
+                floe,
+                wbound,
+                -4,  # west wall index
+                consts,
+                Δt,
+                max_overlap,
+            )
+        end
     end
 
     for (i, topo_element) in enumerate(domain.topography)
