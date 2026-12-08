@@ -103,6 +103,69 @@
         @test isempty(big_shift_corner_rect.interactions)
     end
 
+    #= This tests `_many_intersect_normal_force!`, which gives the force direction for an
+    overlap region with other than two intersection points: the sum of the normals of the
+    region's edges that lie on the first polygon, pointing into the region. The overlap
+    region comes from clipping, which rounds the points where the polygons cross, so its
+    edges lie on the polygon only to within rounding error. Test polygons are rotated, so
+    that the crossing points aren't exact, and moved far from the origin, where the
+    rounding error is large. =#
+    @testset "Normal Force From Many Intersection Points" begin
+        square = [(0.0, 0.0), (1000.0, 0.0), (1000.0, 1000.0), (0.0, 1000.0)]
+        # A rectangle across the square's bottom edge, the only edge of the overlap on it
+        crossing = [(200.0, -100.0), (800.0, -100.0), (800.0, 100.0), (200.0, 100.0)]
+        # A bar across the square: the overlap's edges on the square are on opposite sides
+        bar = [(-200.0, 400.0), (1200.0, 400.0), (1200.0, 600.0), (-200.0, 600.0)]
+        # The ring as a polygon of type FT, turned by θ about the origin and moved by s
+        function moved(ring, FT, θ, s)
+            pts = [[FT(s + cos(θ) * x - sin(θ) * y), FT(s + sin(θ) * x + cos(θ) * y)]
+                for (x, y) in [ring; [ring[1]]]]
+            return Subzero.make_polygon([pts], FT)
+        end
+        # The overlap of the polygons, with its ring reversed if `reversed`
+        function overlap(poly, other, FT, reversed)
+            region = only(Subzero.intersect_polys(poly, other, FT))
+            reversed || return region
+            pts = reverse([[GI.x(p), GI.y(p)] for p in GI.getpoint(GI.getexterior(region))])
+            return Subzero.make_polygon([pts], FT)
+        end
+        # Δl and force_dir from `_many_intersect_normal_force!`, starting from no direction
+        function many_force(FT, region, poly)
+            force_dir = zeros(FT, 2)
+            Δl = Subzero._many_intersect_normal_force!(FT, force_dir, region, poly,
+                FT(1e6))
+            return Δl, force_dir
+        end
+        for (FT, shifts) in ((Float64, (0.0, 1e5, 1e8)), (Float32, (0.0, 1e5))),
+                θ in (0.0, π / 5), s in shifts, reversed in (false, true)
+            poly = moved(square, FT, θ, s)
+            # The normal points into the overlap, whichever way its ring runs
+            region = overlap(poly, moved(crossing, FT, θ, s), FT, reversed)
+            Δl, force_dir = many_force(FT, region, poly)
+            @test Δl ≈ 600 rtol = 1e-4
+            @test force_dir ≈ [-sin(θ), cos(θ)] atol = 1e-4
+            # The normals cancel out: no direction, rather than NaN or rounding noise
+            region = overlap(poly, moved(bar, FT, θ, s), FT, reversed)
+            Δl, force_dir = many_force(FT, region, poly)
+            @test Δl ≈ 200 rtol = 1e-4
+            @test force_dir == [0, 0]
+        end
+        # The orientation of a small ring far from the origin, where the shoelace formula in
+        # absolute coordinates would lose the area to rounding
+        tri = [(1e5, 1e5), (1e5 + 10, 1e5), (1e5, 1e5 + 10)]
+        for FT in (Float64, Float32)
+            @test Subzero._ring_orientation(FT, moved(tri, FT, 0, 0)) == 1
+            @test Subzero._ring_orientation(FT, moved(reverse(tri), FT, 0, 0)) == -1
+        end
+        # A narrow floe across a wider one: no force, rather than an error from the NaN
+        square_floe = Floe([[[x, y] for (x, y) in [square; [square[1]]]]], 0.25)
+        bar_floe = Floe([[[x, y] for (x, y) in [bar; [bar[1]]]]], 0.25)
+        Subzero.floe_floe_interaction!(square_floe, 1, bar_floe, 2, consts, Δt, 1.0)
+        @test square_floe.num_inters == 0
+        # Check that it's not simply fused (which would also have left no interactions)
+        @test square_floe.status.tag != Subzero.fuse
+    end
+
     @testset "Floe Boundary Interactions" begin
         hmean = 0.25
         max_overlap = 0.75

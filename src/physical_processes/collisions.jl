@@ -58,11 +58,24 @@ end
     
 Calculate the force direction (`force_dir`) given more than two points of intersection
 within the region between two polygons (the first of which is `poly`).
+
+The direction is the sum of the normals of the region's edges that lie on `poly`, each
+pointing into the region. An edge lies on `poly` if its midpoint is within a tolerance of
+`poly` that grows with the size of the coordinates, as their rounding errors do. If the
+normals cancel out (e.g. for a narrow floe lying across a wider one), i.e. their sum is no
+larger than their rounding errors, the force has no direction and `force_dir` is left as it
+is.
 =#
 function _many_intersect_normal_force!(::Type{T}, force_dir, region, poly, force_factor) where T
     x1, y1 = zero(T), zero(T)
     Δl, n_pts = zero(T), 0
     Fn_tot = (zero(T), zero(T))
+    #= Will hold the size of the coordinates (largest |x| or |y| of the midpoints of the
+    edges on `poly`), which sets the size of their rounding errors =#
+    scale = zero(T)
+    #= The normal (-Δy, Δx) of an edge points to its left, which is into the region if the
+    region's ring runs anticlockwise, else out of it =#
+    f_sign = _ring_orientation(T, region)
     # Loop over each edge within the overlap region
     for (i, p) in enumerate(GI.getpoint(GI.getexterior(region)))
         x2, y2 = T(GI.x(p)), T(GI.y(p))
@@ -71,35 +84,57 @@ function _many_intersect_normal_force!(::Type{T}, force_dir, region, poly, force
             continue
         end
         # Find the edge midpoint and calculate distance to first polygon
-        xmid, ymid = 0.5 * (x2 + x1), 0.5 * (y2 + y1)
+        xmid, ymid = T(0.5) * (x2 + x1), T(0.5) * (y2 + y1)
         dist = abs(dist_to_poly((xmid, ymid), poly, T))
-        if dist < 1e-8  # Only consider region edge points on first polygon
+        # Only consider region edges on the first polygon
+        if dist < max(T(1e-8), 10 * eps(T) * max(abs(xmid), abs(ymid)))
             Δx, Δy = x2 - x1, y2 - y1
             mag = sqrt(Δx^2 + Δy^2)
-            #= If force would push edge points closer to second polygon (past and out of the
-            overlap region), switch the force direction =#
-            xt = xmid + (-Δy / 100mag)
-            yt = ymid + (Δx / 100mag)
-            in_region = coveredby_poly((xt, yt), region) 
-            f_sign = in_region ? 1 : -1
             # Calculate force from given edge and incorporate it into the total forces
             Fn = (f_sign * force_factor) .* (-Δy, Δx)
             Δl += mag
             n_pts += 1
             Fn_tot = Fn_tot .+ Fn
+            scale = max(scale, abs(xmid), abs(ymid))
         end
         x1, y1 = x2, y2
     end
     # Take the average of the summed values
     if 0 < n_pts < (GI.npoint(region) - 1)
         Δl /= n_pts
-        if Δl > 0.1  # If overlap is large enough to consider, set new force direction
-            norm_Fn = sqrt(GI.x(Fn_tot)^2 + GI.y(Fn_tot)^2)
+        norm_Fn = sqrt(GI.x(Fn_tot)^2 + GI.y(Fn_tot)^2)
+        # The normals' rounding errors grow with the coordinates, as the edges' do
+        Fn_err = 10 * n_pts * eps(T) * scale * abs(force_factor)
+        # If overlap is large enough and has a direction, set new force direction
+        if Δl > 0.1 && norm_Fn > Fn_err
             force_dir[1] = GI.x(Fn_tot) / norm_Fn
             force_dir[2] = GI.y(Fn_tot) / norm_Fn
         end
     end
     return Δl
+end
+
+#=
+    _ring_orientation(::Type{T}, region)
+
+Return 1 if the exterior ring of `region` runs anticlockwise and -1 if it runs clockwise.
+
+The direction is the sign of the ring's area from the shoelace formula, which is positive
+for an anticlockwise ring. The area is computed in type `T` with the coordinates taken
+relative to the ring's first point, so that its sign stays accurate far from the origin.
+=#
+function _ring_orientation(::Type{T}, region) where T
+    ring = GI.getexterior(region)
+    p0 = GI.getpoint(ring, 1)
+    x0, y0 = T(GI.x(p0)), T(GI.y(p0))
+    twice_area = zero(T)  # twice the signed area
+    x1, y1 = zero(T), zero(T)
+    for (i, p) in enumerate(GI.getpoint(ring))
+        x2, y2 = T(GI.x(p)) - x0, T(GI.y(p)) - y0
+        i > 1 && (twice_area += x1 * y2 - y1 * x2)
+        x1, y1 = x2, y2
+    end
+    return twice_area > 0 ? 1 : -1
 end
 
 """
