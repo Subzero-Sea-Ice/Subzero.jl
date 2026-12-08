@@ -370,5 +370,28 @@
         @test size(floe_arr[2].interactions)[1] == 2
         @test floe_arr[1].interactions[1, Subzero.xpoint] != floe_arr[1].interactions[2, Subzero.xpoint]
         @test floe_arr[1].interactions[1, Subzero.ypoint] == floe_arr[1].interactions[2, Subzero.ypoint]
+
+        #= A floe that crosses a periodic boundary next to a collision boundary should
+        get the collision boundary's force and torque only once, as the same floe away
+        from the periodic boundary does i.e. its ghost should not interact with the
+        collision boundary. See issue #181 =#
+        ew_periodic_collision_domain = Domain(; north = c_n_bound, south = c_s_bound,
+            east = p_e_bound, west = p_w_bound)
+        # A trapezoid pushed into the north wall, starting at x = x0 (sloped so torque ≠ 0)
+        wall_coords(x0) = [[[x0, Ly - 1500], [x0 + 2000, Ly - 1500], [x0 + 2000, Ly + 500],
+            [x0, Ly + 200], [x0, Ly - 1500]]]
+        function wall_force_and_torque(x0)
+            floe_arr = StructArray([Floe(wall_coords(x0), hmean)])
+            Subzero.add_ghosts!(floe_arr, ew_periodic_collision_domain)
+            Subzero.timestep_collisions!(floe_arr, 1, ew_periodic_collision_domain, consts,
+                Δt, collision_settings, spinlock)
+            return length(floe_arr), floe_arr.collision_force[1], floe_arr.collision_trq[1]
+        end
+        n_middle, force_middle, trq_middle = wall_force_and_torque(-1000.0)
+        n_edge, force_edge, trq_edge = wall_force_and_torque(Lx - 1000)
+        @test (n_middle, n_edge) == (1, 2)  # only the floe across the edge has a ghost
+        @test force_edge ≈ force_middle
+        @test trq_edge ≈ trq_middle
+        @test trq_middle != 0
     end
 end
