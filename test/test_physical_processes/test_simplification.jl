@@ -1,6 +1,8 @@
 @testset "Simplification" begin
     FT = Float64
     Δt = 10
+    # Squares with side w and lower left corner (x0, y0)
+    square(x0, y0, w) = [[[x0, y0], [x0 + w, y0], [x0 + w, y0 + w], [x0, y0 + w], [x0, y0]]]
     @testset "Dissolve Floes" begin
         grid = RegRectilinearGrid(; x0 = -1e5, xf = 1e5, y0 = 0.0, yf = 1e5, Δx = 1e4, Δy = 1e4)
         domain = Subzero.Domain(;
@@ -274,6 +276,19 @@
         @test floe_arr.status[3].tag == Subzero.fuse
         @test floe_arr.status[4].tag == Subzero.remove
         @test floe_arr.area[3] == floe3_area  # small floes fused into floe 1
+
+        #= A smaller floe is fused into a larger one once, also if the larger one is twice
+        in its fuse_idx (as the collisions can leave it) =#
+        pair = StructArray([Floe(square(5e3, 5e3, 1300), 0.5),
+            Floe(square(4.9e3, 4.9e3, 4e3), 0.5)])
+        pair.id .= 1:2
+        mass = sum(pair.mass)
+        pair.status[1].tag, pair.status[1].fuse_idx = Subzero.fuse, [2, 2]
+        pair.status[2].tag, pair.status[2].fuse_idx = Subzero.fuse, [1]
+        Subzero.fuse_floes!(pair, 2, FloeSettings(), Δt, Xoshiro(1))
+        @test pair.status[1].tag == Subzero.remove
+        @test pair.mass[2] == mass
+        @test pair.parent_ids[2] == [2, 1]
     end
     @testset "Smooth Floes" begin
         grid = RegRectilinearGrid(; x0 = -2.5e4, xf = 1e5, y0 = -2.5e4, yf = 1e5, Δx = 1e4, Δy = 1e4)

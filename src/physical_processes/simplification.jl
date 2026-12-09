@@ -210,8 +210,10 @@ function fuse_floes!(
     for i in eachindex(floes)
         if floes.status[i].tag == fuse
             for j in floes.status[i].fuse_idx
-                # not already fused with another floe or marked for removal
-                if floes.status[j].tag != remove
+                #= Skip if either floe is marked for removal, e.g. because it has already
+                been fused into another floe: floe i can have been fused into an earlier j
+                of its fuse_idx =#
+                if floes.status[i].tag != remove && floes.status[j].tag != remove
                     keep_idx, remove_idx = floes.area[i] < floes.area[j] ?
                         (j, i) : (i, j)
                     fuse_two_floes!(
