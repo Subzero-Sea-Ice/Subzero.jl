@@ -1,6 +1,8 @@
 @testset "Simplification" begin
     FT = Float64
     Δt = 10
+    # Squares with side w and lower left corner (x0, y0)
+    square(x0, y0, w) = [[[x0, y0], [x0 + w, y0], [x0 + w, y0 + w], [x0, y0 + w], [x0, y0]]]
     @testset "Dissolve Floes" begin
         grid = RegRectilinearGrid(; x0 = -1e5, xf = 1e5, y0 = 0.0, yf = 1e5, Δx = 1e4, Δy = 1e4)
         domain = Subzero.Domain(;
@@ -274,6 +276,50 @@
         @test floe_arr.status[3].tag == Subzero.fuse
         @test floe_arr.status[4].tag == Subzero.remove
         @test floe_arr.area[3] == floe3_area  # small floes fused into floe 1
+
+        #= A smaller floe is fused into a larger one once, also if the larger one is twice
+        in its fuse_idx (as the collisions can leave it) =#
+        pair = StructArray([Floe(square(5e3, 5e3, 1300), 0.5),
+            Floe(square(4.9e3, 4.9e3, 4e3), 0.5)])
+        pair.id .= 1:2
+        mass = sum(pair.mass)
+        pair.status[1].tag, pair.status[1].fuse_idx = Subzero.fuse, [2, 2]
+        pair.status[2].tag, pair.status[2].fuse_idx = Subzero.fuse, [1]
+        Subzero.fuse_floes!(pair, 2, FloeSettings(), Δt, Xoshiro(1))
+        @test pair.status[1].tag == Subzero.remove
+        @test pair.mass[2] == mass
+        @test pair.parent_ids[2] == [2, 1]
+
+        #= Floes that overlap through a periodic boundary, where one overlaps the other's
+        ghost, fuse like the same floes away from the boundary, on the side of the larger
+        floe =#
+        grid = RegRectilinearGrid(; x0 = 0.0, xf = 1e5, y0 = 0.0, yf = 1e5, Δx = 1e4,
+            Δy = 1e4)
+        periodic_domain = Subzero.Domain(;
+            north = PeriodicBoundary(North; grid),
+            south = PeriodicBoundary(South; grid),
+            east = PeriodicBoundary(East; grid),
+            west = PeriodicBoundary(West; grid),
+        )
+        still = (; u = 0.0, v = 0.0, temp = 0.0, grid)
+        # A small floe inside a large one at (x0, y0), with the small one moved by (dx, dy)
+        function fused_floes(x0, y0, dx, dy)
+            floes = StructArray([Floe(square(x0 + 100 + dx, y0 + 100 + dy, 1300), 0.5),
+                Floe(square(x0, y0, 4e3), 0.5)])
+            floes.id .= 1:2
+            model = Model(; grid, domain = periodic_domain, floes,
+                ocean = Ocean(; still...), atmos = Atmos(; still...))
+            run!(Simulation(; model, floe_settings = FloeSettings(), Δt, nΔt = 1))
+            return model.floes
+        end
+        away = fused_floes(4.8e4, 4e4, 0, 0)
+        across_west = fused_floes(-1.5e3, 4e4, 1e5, 0)  # the small floe is in the east
+        across_corner = fused_floes(-1.5e3, -1.5e3, 1e5, 1e5)  # the small one is north-east
+        @test length(away) == length(across_west) == length(across_corner) == 1
+        @test across_west.mass ≈ across_corner.mass ≈ away.mass
+        @test across_west.area ≈ across_corner.area ≈ away.area
+        @test across_west.centroid[1] ≈ [500, 4.2e4]
+        @test across_corner.centroid[1] ≈ [500, 500]
     end
     @testset "Smooth Floes" begin
         grid = RegRectilinearGrid(; x0 = -2.5e4, xf = 1e5, y0 = -2.5e4, yf = 1e5, Δx = 1e4, Δy = 1e4)
@@ -518,5 +564,27 @@
         @test floe_arr.status[1].tag == Subzero.active
         @test isempty(floe_arr.status[1].fuse_idx)
         @test sum(dissolved) == dissolve_mass
+
+        #= A floe is removed if its ghost overlaps topography by more than the
+        floe_domain_max_overlap of the CollisionSettings: the topography crosses the west
+        boundary, and only the ghost of the floe, which crosses the east boundary, overlaps
+        it =#
+        grid = RegRectilinearGrid(; x0 = 0.0, xf = 1e5, y0 = 0.0, yf = 1e5, Δx = 1e4,
+            Δy = 1e4)
+        topography = initialize_topography_field(FT; coords = [square(-3e3, 4e4, 5e3)])
+        topo_domain = Subzero.Domain(;
+            north = CollisionBoundary(North; grid),
+            south = CollisionBoundary(South; grid),
+            east = PeriodicBoundary(East; grid),
+            west = PeriodicBoundary(West; grid),
+            topography,
+        )
+        floes = StructArray([Floe(square(9.8e4, 4.1e4, 3e3), 0.5)])
+        floes.id .= 1
+        still = (; u = 0.0, v = 0.0, temp = 0.0, grid)
+        model = Model(; grid, domain = topo_domain, floes, ocean = Ocean(; still...),
+            atmos = Atmos(; still...))
+        run!(Simulation(; model, floe_settings = FloeSettings(), Δt, nΔt = 1))
+        @test isempty(model.floes)
     end
 end

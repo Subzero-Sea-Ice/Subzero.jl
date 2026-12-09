@@ -715,6 +715,8 @@ function timestep_collisions!(
             end
         end
     end
+    # The ghosts are removed before floes are fused or removed, so their marks go to parents
+    _pass_ghost_marks_to_parents!(floes, n_init_floes)
     # Calculate total on parents by summing interactions on parent and children
     for i in 1:n_init_floes
         if !isempty(floes.ghosts[i])
@@ -748,6 +750,37 @@ function timestep_collisions!(
         floes.collision_trq[i] += sum(
             @view floes.interactions[i][1:floes.num_inters[i], torque]
         )
+    end
+    return
+end
+
+#=
+Pass the fuse and remove marks of the ghost floes (the floes after the first
+`n_init_floes`) to their parents. `timestep_sim!` deletes the ghosts before
+`fuse_floes!` and `remove_floes!` read the marks. Without this, the ghosts' marks would be
+lost, and a `fuse_idx` holding a ghost's index would point past the end of `floes`.
+Afterwards, every `fuse_idx` of a parent holds only parents. A remove mark wins over a
+fuse mark.
+=#
+function _pass_ghost_marks_to_parents!(floes, n_init_floes)
+    # The index of each floe's parent: the floe itself, unless it is a ghost
+    parent = collect(eachindex(floes))
+    for i in 1:n_init_floes, g in floes.ghosts[i]
+        parent[g] = i
+    end
+    for g in (n_init_floes + 1):length(floes)
+        ghost_status, parent_status = floes.status[g], floes.status[parent[g]]
+        if ghost_status.tag == remove
+            parent_status.tag = remove
+        elseif ghost_status.tag == fuse
+            if parent_status.tag != remove
+                parent_status.tag = fuse
+            end
+            append!(parent_status.fuse_idx, ghost_status.fuse_idx)
+        end
+    end
+    for i in 1:n_init_floes
+        floes.status[i].fuse_idx .= parent[floes.status[i].fuse_idx]
     end
     return
 end

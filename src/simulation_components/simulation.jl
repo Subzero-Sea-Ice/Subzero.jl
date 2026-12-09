@@ -200,7 +200,6 @@ function timestep_sim!(sim, tstep, start_tstep = 0)
             end
         end
 
-        # What happens if floe tried to fuse with ghost floe?? 
         max_floe_id = 
             simplify_floes!(
                 sim.model,
