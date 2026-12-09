@@ -180,8 +180,6 @@ over if/else flags.
 - Float64 literals such as `1.5Δt` turn Float32 calculations into Float64. Some are
   still in the code; they can be replaced with `FT(1.5) * Δt`, which gives the same
   result with Float64 floes.
-- A Voronoi floe field (`VoronoiTesselationFieldGenerator`) isn't reproducible with
-  a fixed `rng`. To compare two runs, generate the floes once and deep-copy them (see
-  `test/test_simulation.jl`). In simulations with collisions, differences at
-  round-off level grow over time, so compare early timesteps tightly and later ones
-  loosely.
+- A Voronoi floe field (`VoronoiTesselationFieldGenerator`) is the same for the same
+  `rng`, e.g. `Xoshiro(1)`. In simulations with collisions, differences at round-off
+  level grow over time, so compare early timesteps tightly and later ones loosely.

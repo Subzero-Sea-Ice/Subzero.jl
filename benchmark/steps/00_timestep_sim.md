@@ -22,9 +22,6 @@ faster than linearly with the number of floes.
 
 ## Observations
 
-From the run of 2026-10-15 (100,000 floes, P-cores, input `2f2e3e6e9230`): collisions take
-about a third of a timestep, coupling another third and ridging/rafting a fifth. The ported
-`timestep_floe_properties!` is less than 1% of the timestep, so the current code isn't
-faster yet. The differences between the baseline, current CPU and CUDA times (21–25 s with
-12 threads) come mostly from the variation of the collisions (see
-[`20_collisions`](20_collisions.md)).
+Snellius, 2026-12-09 (`88fb00a`): a timestep takes 76 s with 1 thread and 30 s with 18.
+Coupling is about half of it, collisions and ridging/rafting about a fifth each. The ported
+steps are less than 1%, so CUDA (30.4 s) isn't faster than the CPU yet.

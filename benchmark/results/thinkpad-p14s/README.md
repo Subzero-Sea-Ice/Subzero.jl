@@ -10,4 +10,4 @@ Made by `summarize.jl` from the results files in this folder: don't edit by hand
 
 Median time of one call in ms for 100,000 floes. ≈: extrapolated from fewer floes as t ∝ nᵇ, with the exponent b.
 
-Machine `thinkpad-p14s`: AMD Ryzen AI 9 HX PRO 470 w/ Radeon 890M, 1 socket, hyperthreading on, run on CPUs 0-3,12-15; GPU: AMD Radeon Graphics; input `63619f961b19` (not the reference input `2f2e3e6e9230`, so not directly comparable).
+Machine `thinkpad-p14s`: AMD Ryzen AI 9 HX PRO 470 w/ Radeon 890M, 1 socket, hyperthreading on, run on CPUs 0-3,12-15; GPU: AMD Radeon Graphics; Julia unknown (not the reference Julia 1.13, so not directly comparable); not the locked package versions of `manifests/` (so not directly comparable); input `63619f961b19` (not the reference input `d128dc5fe6a2`, so not directly comparable).

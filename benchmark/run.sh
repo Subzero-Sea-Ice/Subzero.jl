@@ -13,6 +13,7 @@
 # number of CPUs in BENCH_CPUS). The 1-thread runs use the same CPUs.
 set -eo pipefail
 DIR=$(dirname "$(realpath "$0")")
+REPO=$(git -C "$DIR" rev-parse --show-toplevel)
 if [ -z "${BENCH_MACHINE:-}" ]; then
     BENCH_MACHINE=$(hostname -s)
     echo "BENCH_MACHINE isn't set, using the host name: $BENCH_MACHINE"
@@ -68,7 +69,20 @@ logged() {
         echo "Finished $(date '+%F %T') after $(minutes $((SECONDS - start)))"
     } | tee "$log"
 }
+# The baseline clone must be at the baseline commit. A work directory made with an older
+# baseline would otherwise go on benchmarking it.
+BASELINE=${BENCH_BASELINE:-$(cat "$DIR/baseline-commit")}
+WANT=$(git -C "$DIR" rev-parse --verify --quiet "$BASELINE^{commit}") || { echo "Unknown baseline commit $BASELINE"; exit 1; }
+HAVE=$(git -C subzero-baseline rev-parse HEAD 2> /dev/null) || { echo "No baseline clone in $PWD: run setup.sh first"; exit 1; }
+if [ "$HAVE" != "$WANT" ]; then
+    echo "The baseline clone $PWD/subzero-baseline is at $(git -C subzero-baseline rev-parse --short HEAD), not at the baseline $BASELINE."
+    echo "Remove the work directory and run setup.sh again (set BENCH_BASELINE for another baseline)."
+    exit 1
+fi
 mkdir -p logs
+# Install the locked package versions of this checkout: they may have changed since setup.sh
+source "$DIR/lib/envs.sh"
+install_envs
 # The input is made with 1 thread and the baseline, so it doesn't depend on the number of
 # threads or on the commit being benchmarked (see make_input.jl)
 [ -f "${BENCH_FLOES:-floes_10k.jld2}" ] || logged logs/make_input.txt $PIN julia -t 1 --project=env-baseline "$DIR/make_input.jl" 10000 100 floes_10k.jld2

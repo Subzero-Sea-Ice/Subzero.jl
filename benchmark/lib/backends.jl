@@ -2,8 +2,9 @@
 # device. Only loaded in the current environment.
 #
 # Set BENCH_BACKENDS to choose the backends, e.g. BENCH_BACKENDS=CPU to skip the GPU (for a
-# single-thread CPU run), or BENCH_BACKENDS=CPU,AMDGPU. By default, CPU and every GPU
-# package (CUDA, AMDGPU) that is installed in the environment and has a working GPU.
+# single-thread CPU run), or BENCH_BACKENDS=CPU,AMDGPU. By default, CPU and the GPU packages
+# in BENCH_GPU (set by run.sh, see lib/envs.sh) that have a working GPU, or without
+# BENCH_GPU, every GPU package (CUDA, AMDGPU) installed in the environment.
 using Adapt, KernelAbstractions
 using Subzero: FixedWidthFloes
 
@@ -12,6 +13,8 @@ const GPU_BACKENDS = Dict("CUDA" => :CUDABackend, "AMDGPU" => :ROCBackend)
 
 const BACKENDS = if haskey(ENV, "BENCH_BACKENDS")
     split(ENV["BENCH_BACKENDS"], ",")
+elseif haskey(ENV, "BENCH_GPU")
+    ["CPU"; split(ENV["BENCH_GPU"])]
 else
     ["CPU"; filter(p -> Base.find_package(p) !== nothing, sort!(collect(keys(GPU_BACKENDS))))]
 end
