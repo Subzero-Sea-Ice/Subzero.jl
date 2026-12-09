@@ -33,7 +33,7 @@ its own table in `results/<machine>/README.md`.
 
 Median time of one call in ms for 100,000 floes. ≈: extrapolated from fewer floes as t ∝ nᵇ, with the exponent b.
 
-Machine `laptop-i7-12700H`: 12th Gen Intel(R) Core(TM) i7-12700H, 1 socket, hyperthreading on, run on CPUs 0-11; GPU: NVIDIA GeForce RTX 3050 Ti Laptop GPU; the reference input `b9a15c3a58c1`.
+Machine `laptop-i7-12700H`: 12th Gen Intel(R) Core(TM) i7-12700H, 1 socket, hyperthreading on, run on CPUs 0-11; GPU: NVIDIA GeForce RTX 3050 Ti Laptop GPU; Julia 1.12.7; the reference input `b9a15c3a58c1`.
 <!-- overview:end -->
 
 - **baseline / current**: median time of one call in ms. The GPU columns show the ported
@@ -67,6 +67,10 @@ threads get a lock in `timestep_collisions!`, and with the current code, the inp
 change with every commit that changes round-off. Other package versions or CPUs can still
 change the last bits, which the spin-up amplifies. So every result records the first 12 hex digits of the input's SHA-256
 (`input`), and each machine's table says if it isn't the reference input (`b9a15c3a58c1`).
+The Julia version matters most: Julia 1.12 and 1.13 generate different Voronoi floe fields
+(10021 and 9985 floes) from the same rng, while the same Julia version makes the same file
+on different CPUs. Every result also records the Julia version (`julia`), and each table
+says if its major.minor isn't the reference's (`REFERENCE_JULIA` in `summarize.jl`).
 The file is 90 MB and not committed: make it with `run.sh` (or ask for it), check
 `sha256sum floes_10k.jld2`, and copy it to the work directory of other machines rather than
 making it there.
@@ -184,7 +188,8 @@ runtime.
 1. `make_input.jl 10000 100 floes_10k.jld2`: the input, with 1 thread and the baseline (a few
    minutes), unless `floes_10k.jld2` is in the work directory.
 2. `bench.jl baseline` with 1 and `BENCH_THREADS` threads, skipping steps with baseline
-   results for that number of threads and this input checksum.
+   results for that number of threads, this input checksum, baseline commit and Julia
+   major.minor.
 3. `bench.jl current` with 1 thread (`BENCH_BACKENDS=CPU`) and `BENCH_THREADS` threads (CPU
    and GPUs).
 4. `summarize.jl` updates the overview tables.

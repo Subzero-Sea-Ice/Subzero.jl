@@ -13,9 +13,13 @@ const N = parse(Int, first(split(get(ENV, "BENCH_SIZES", "100000"), ",")))
 const REFERENCE = "laptop-i7-12700H"
 # Checksum of the input file of the reference results (see input_checksum in lib/input.jl)
 const REFERENCE_INPUT = "b9a15c3a58c1"
+# Julia major.minor of the reference results. Another Julia version makes another input and
+# can be faster or slower, so results of different Julia versions aren't directly comparable.
+const REFERENCE_JULIA = "1.12"
 # The step whose time is 100% in the "share of timestep" column
 const TIMESTEP = "00_timestep_sim"
 
+julia_minor(v) = (v = tryparse(VersionNumber, v); v === nothing ? "unknown" : "$(v.major).$(v.minor)")
 thousands(s) = replace(s, r"(\d)(?=(\d{3})+(\.|$))" => s"\1,")
 function fmt(r)
     r === nothing && return "–"
@@ -105,9 +109,13 @@ function machine_info(machine, timings)
     input = values("input")
     input = input == REFERENCE_INPUT ? "the reference input `$input`" :
         "input `$input` (not the reference input `$REFERENCE_INPUT`, so not directly comparable)"
+    julia = values("julia")
+    minors = unique(julia_minor(string(get(r, "julia", ""))) for r in timings)
+    julia = minors == [REFERENCE_JULIA] ? "Julia $julia" :
+        "Julia $julia (not the reference Julia $REFERENCE_JULIA, so not directly comparable)"
     "Machine `$machine`: $(values("cpu")), $(values("sockets")) socket$(values("sockets") == "1" ? "" : "s"), hyperthreading " *
         "$smt, run on CPUs $(join(sort(unique(r["cpus"] for r in cpu)), ", ")); " *
-        "GPU: $(isempty(gpus) ? "none" : join(gpus, ", ")); $input."
+        "GPU: $(isempty(gpus) ? "none" : join(gpus, ", ")); $julia; $input."
 end
 
 machines = sort(filter(m -> isdir(joinpath(DIR, "results", m)), readdir(joinpath(DIR, "results"))))

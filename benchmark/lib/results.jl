@@ -3,6 +3,10 @@
 # Results of different machines can't be compared, so every machine has its own folder
 const MACHINE = get(ENV, "BENCH_MACHINE", gethostname())
 const RESULTS_DIR = joinpath(@__DIR__, "..", "results", MACHINE)
+# Julia major.minor of a version string, e.g. "1.13" for "1.13.4". Other Julia versions
+# generate another input (a different Voronoi floe field) and can be faster or slower.
+julia_minor(v) = (v = tryparse(VersionNumber, v); v === nothing ? "unknown" : "$(v.major).$(v.minor)")
+
 # Results of the baseline for the correctness check, in the work directory (not committed)
 const CHECK_DIR = "check"
 
@@ -105,7 +109,7 @@ function save_results!(step, env, records, checks)
     common = Dict{String, Any}(
         "env" => env, "threads" => threads, "commit" => subzero_commit(),
         "date" => string(Dates.today()), "cpu" => cpu_name(), "cpus" => cpu_set(),
-        "smt" => smt(), "sockets" => sockets(), "input" => input_checksum(),
+        "smt" => smt(), "sockets" => sockets(), "input" => input_checksum(), "julia" => string(VERSION),
     )
     new = map(records) do r
         device = Dict{String, Any}("device" => device_name(r["backend"]))
@@ -139,13 +143,15 @@ function save_results!(step, env, records, checks)
 end
 
 # True if the results file has the baseline's primary timing for every size in SIZES with
-# this number of threads, measured with the same baseline commit on the same input
+# this number of threads, measured with the same baseline commit and Julia major.minor on
+# the same input
 function has_baseline(step)
     timings = get(read_results(step), "timing", [])
     all(SIZES) do n
         any(r -> r["env"] == "baseline" && r["threads"] == Threads.nthreads() && r["n"] == n &&
             r["primary"] && get(r, "input", "") == input_checksum() &&
-            get(r, "commit", "") == subzero_commit(), timings)
+            get(r, "commit", "") == subzero_commit() &&
+            julia_minor(get(r, "julia", "")) == julia_minor(string(VERSION)), timings)
     end
 end
 

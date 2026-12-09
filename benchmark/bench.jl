@@ -68,7 +68,7 @@ end
 function run_step(step)
     println("\n== $(step.name): $(step.title)")
     if ENV_NAME == "baseline" && !FORCE && has_baseline(step)
-        println("baseline results of $(subzero_commit()) with $(Threads.nthreads()) threads on this input exist, skipping (BENCH_FORCE=1 reruns them)")
+        println("baseline results of $(subzero_commit()) with Julia $(julia_minor(string(VERSION))) and $(Threads.nthreads()) threads on this input exist, skipping (BENCH_FORCE=1 reruns them)")
         # The current code still needs the baseline's result for the correctness check
         check_input(step) == input_checksum() || check(step)
         return
@@ -97,7 +97,7 @@ function run_step(step)
     save_results!(step, ENV_NAME, records, checks)
 end
 
-println("$ENV_NAME, Subzero $(subzero_commit()), Julia threads = $(Threads.nthreads()), CPUs = $(cpu_set()), machine = $MACHINE")
+println("$ENV_NAME, Subzero $(subzero_commit()), Julia $VERSION, Julia threads = $(Threads.nthreads()), CPUs = $(cpu_set()), machine = $MACHINE")
 foreach(name -> name == "CPU" || print_device(name), BACKENDS)
 foreach(run_step, filter(selected, STEPS))
 report_host_memory()
