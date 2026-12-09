@@ -33,7 +33,7 @@ its own table in `results/<machine>/README.md`.
 
 Median time of one call in ms for 100,000 floes. ≈: extrapolated from fewer floes as t ∝ nᵇ, with the exponent b.
 
-Machine `laptop-i7-12700H`: 12th Gen Intel(R) Core(TM) i7-12700H, 1 socket, hyperthreading on, run on CPUs 0-11; GPU: NVIDIA GeForce RTX 3050 Ti Laptop GPU; Julia 1.12.7; the reference input `b9a15c3a58c1`.
+Machine `laptop-i7-12700H`: 12th Gen Intel(R) Core(TM) i7-12700H, 1 socket, hyperthreading on, run on CPUs 0-11; GPU: NVIDIA GeForce RTX 3050 Ti Laptop GPU; Julia 1.12.7; not the locked package versions of `manifests/` (so not directly comparable); the reference input `b3e687377e05`.
 <!-- overview:end -->
 
 - **baseline / current**: median time of one call in ms. The GPU columns show the ported
@@ -64,16 +64,16 @@ both Subzero versions load exactly the same floes.
 **Reproducibility.** `run.sh` makes the input with 1 thread and the baseline, so a machine
 makes the same file every time. With more threads, the spin-up depends on the order in which
 threads get a lock in `timestep_collisions!`, and with the current code, the input would
-change with every commit that changes round-off. Other package versions or CPUs can still
-change the last bits, which the spin-up amplifies. So every result records the first 12 hex digits of the input's SHA-256
-(`input`), and each machine's table says if it isn't the reference input (`b9a15c3a58c1`).
-The Julia version matters most: Julia 1.12 and 1.13 generate different Voronoi floe fields
-(10021 and 9985 floes) from the same rng, while the same Julia version makes the same file
-on different CPUs. Every result also records the Julia version (`julia`), and each table
-says if its major.minor isn't the reference's (`REFERENCE_JULIA` in `summarize.jl`).
-The file is 90 MB and not committed: make it with `run.sh` (or ask for it), check
-`sha256sum floes_10k.jld2`, and copy it to the work directory of other machines rather than
-making it there.
+change with every commit that changes round-off. Other package versions can change the last
+bits, which the spin-up amplifies, so they are locked (see [How to run](#how-to-run)). The
+Julia version matters most: Julia 1.12 and 1.13 generate different Voronoi floe fields
+(10021 and 9985 floes) from the same rng. With the same Julia major.minor and locked
+packages, different CPUs make the same input (checked on an i7-12700H and a Xeon 8360Y).
+Every result records the first 12 hex digits of a SHA-256 of the input's contents (`input`,
+see `input_checksum` in `lib/input.jl`; not of the file, whose header has the Julia patch
+version) and the Julia version (`julia`), and each machine's table says if they aren't the
+reference's (`REFERENCE_INPUT` and `REFERENCE_JULIA` in `summarize.jl`). The file is 90 MB
+and not committed: `run.sh` makes it in a few minutes.
 
 **Size.** Typical simulations have 100,000 to 1,000,000 floes. The default is **100,000
 floes**: the 10,021-floe field copied 10 times, each shifted by `Lx` in x, with the grid,
@@ -169,9 +169,19 @@ rm -rf "$WORK"                      # clean up afterwards
 On Snellius, `sbatch benchmark/snellius.sh` does all of this on a quarter of a `gpu_a100`
 node (18 cores, one A100); see the comments in the script.
 
-`setup.sh` adds CUDA.jl to the current environment if `nvidia-smi` is found and AMDGPU.jl if
-`rocminfo` or `rocm-smi` is; choose with `BENCH_GPU` (e.g. `BENCH_GPU=AMDGPU`, or `""` for
-none). The baseline commit is `BENCH_BASELINE` or, by default, the one in `baseline-commit`
+**Package versions are locked.** `manifests/<env>/` has the project and one manifest per
+Julia version (`Manifest-v1.13.toml`) of each environment, made by `update-manifests.sh`.
+`setup.sh` and `run.sh` install exactly those versions (`lib/install_env.jl`), and stop if
+the Julia version has no manifest or if the lock no longer fits the Subzero being benchmarked
+(a new dependency or compat bound): run `update-manifests.sh` then and commit the result.
+Results record the lock they were made with (`manifest`), baseline results of another lock
+aren't reused, and the tables say if results aren't of the current lock. Every machine
+installs both CUDA.jl and AMDGPU.jl (about 1.3 GB, and 30 MB), so that they all get the same
+versions, but only precompiles and benchmarks the ones in `BENCH_GPU`: CUDA if `nvidia-smi`
+is found and AMDGPU if `rocminfo` or `rocm-smi` is (e.g. `BENCH_GPU=AMDGPU`, or `""` for
+none).
+
+The baseline commit is `BENCH_BASELINE` or, by default, the one in `baseline-commit`
 (017ecf2); setup.sh also takes it as its second argument. `run.sh` stops if the work
 directory's baseline clone is at another commit: make a new work directory then.
 
@@ -185,11 +195,12 @@ runtime.
 
 `run.sh`, on the CPUs in `BENCH_CPUS` with `BENCH_THREADS` threads:
 
+0. Installs the locked package versions in the environments (quick if they're installed).
 1. `make_input.jl 10000 100 floes_10k.jld2`: the input, with 1 thread and the baseline (a few
    minutes), unless `floes_10k.jld2` is in the work directory.
 2. `bench.jl baseline` with 1 and `BENCH_THREADS` threads, skipping steps with baseline
-   results for that number of threads, this input checksum, baseline commit and Julia
-   major.minor.
+   results for that number of threads, this input checksum, baseline commit, Julia
+   major.minor and lock.
 3. `bench.jl current` with 1 thread (`BENCH_BACKENDS=CPU`) and `BENCH_THREADS` threads (CPU
    and GPUs).
 4. `summarize.jl` updates the overview tables.
@@ -273,7 +284,9 @@ Several steps are ported at the same time, so:
 4. Without the reference machine, run `BENCH_MACHINE=<name> BENCH_STEPS=<step> run.sh`, which
    also runs that step's baseline there (5–30 minutes), and commit `results/<name>/`. The
    reference row is updated later, e.g. in a refresh of all steps.
-5. Dependencies of the benchmarks go in `Project.toml` in this folder.
+5. Dependencies of the benchmarks go in `Project.toml` in this folder; run
+   `update-manifests.sh` after changing it. A PR that updates the lock changes the package
+   versions of every step, so do that in a separate PR and rerun all steps.
 
 ## Memory use
 

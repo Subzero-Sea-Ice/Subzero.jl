@@ -7,8 +7,8 @@
 #
 # run.sh runs it like this, so that the input doesn't depend on the number of threads
 # (threaded collisions depend on the order the threads get a lock) or on the commit being
-# benchmarked. It can still differ with other package versions or CPUs, so copy the input of
-# the reference results to other machines rather than making a new one.
+# benchmarked. It differs with other Julia versions (major.minor) and package versions, so
+# run.sh uses the locked package versions in manifests/; then other CPUs make the same input.
 using Subzero, JLD2, Random, Statistics
 import GeoInterface as GI
 
