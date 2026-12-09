@@ -19,4 +19,4 @@ Made by `summarize.jl` from the results files in this folder: don't edit by hand
 
 Median time of one call in ms for 100,000 floes. ≈: extrapolated from fewer floes as t ∝ nᵇ, with the exponent b.
 
-Machine `laptop-i7-12700H`: 12th Gen Intel(R) Core(TM) i7-12700H, 1 socket, hyperthreading on, run on CPUs 0-11; GPU: NVIDIA GeForce RTX 3050 Ti Laptop GPU; Julia 1.12.7; not the locked package versions of `manifests/` (so not directly comparable); the reference input `b3e687377e05`.
+Machine `laptop-i7-12700H`: 12th Gen Intel(R) Core(TM) i7-12700H, 1 socket, hyperthreading on, run on CPUs 0-11; GPU: NVIDIA GeForce RTX 3050 Ti Laptop GPU; Julia 1.12.7 (not the reference Julia 1.13, so not directly comparable); not the locked package versions of `manifests/` (so not directly comparable); input `b3e687377e05` (not the reference input `d128dc5fe6a2`, so not directly comparable).

@@ -19,4 +19,4 @@ Made by `summarize.jl` from the results files in this folder: don't edit by hand
 
 Median time of one call in ms for 100,000 floes. ≈: extrapolated from fewer floes as t ∝ nᵇ, with the exponent b.
 
-Machine `snellius-gpu_a100-18c`: Intel(R) Xeon(R) Platinum 8360Y CPU @ 2.40GHz, 1 socket, hyperthreading off, run on CPUs 18-35; GPU: NVIDIA A100-SXM4-40GB; Julia 1.13 (not the reference Julia 1.12, so not directly comparable); not the locked package versions of `manifests/` (so not directly comparable); input `d128dc5fe6a2` (not the reference input `b3e687377e05`, so not directly comparable).
+Machine `snellius-gpu_a100-18c`: Intel(R) Xeon(R) Platinum 8360Y CPU @ 2.40GHz, 1 socket, hyperthreading off, run on CPUs 18-35; GPU: NVIDIA A100-SXM4-40GB; Julia 1.13; not the locked package versions of `manifests/` (so not directly comparable); the reference input `d128dc5fe6a2`.

@@ -13,27 +13,27 @@ Each step is a file in [`steps/`](steps/) with notes in `steps/NN_<name>.md`; re
 
 ## Overview
 
-The reference machine, `laptop-i7-12700H` (see [Machines](#machines)). Every machine has
-its own table in `results/<machine>/README.md`.
+The reference machine, `snellius-gpu_a100-18c` (see [Machines](#machines)). Every machine
+has its own table in `results/<machine>/README.md`.
 
 <!-- overview:start -->
-| step | ported | baseline 1 thread | baseline 12 threads | current CPU 1 thread | current CPU 12 threads | current CUDA Float64 | current CUDA Float32 | speedup | share of timestep | check | measured |
+| step | ported | baseline 1 thread | baseline 18 threads | current CPU 1 thread | current CPU 18 threads | current CUDA Float64 | current CUDA Float32 | speedup | share of timestep | check | measured |
 |---|:-:|--:|--:|--:|--:|--:|--:|--:|--:|:-:|---|
-| [`timestep_sim!` (whole timestep)](steps/00_timestep_sim.md) | partly | 37,420 | 19,680 | 43,240 | 19,570 | 20,090 | – | 1.01× | 100% | ✓ | 2026-12-07 `19188a9` |
-| [`add_ghosts!` and removing the ghosts](steps/10_ghosts.md) | yes | 14.2 | 15.5 | 2.78 | 1.12 | 0.49 | 0.50 | 31.5× | <1% | ✓ | 2026-12-07 `19188a9` |
-| [`timestep_collisions!`](steps/20_collisions.md) | no | 32,090 | 10,660 | 35,370 | 10,870 | – | – | – | 54% | ✓ | 2026-12-07 `f4df7d5` |
-| [`timestep_ridging_rafting!`](steps/30_ridging_rafting.md) | no | 2,704 | 4,725 | 3,347 | 4,911 | – | – | – | 24% | ✓ | 2026-12-07 `f4df7d5` |
-| [`timestep_coupling!`](steps/40_coupling.md) | no | 7,662 | 7,945 | 7,622 | 7,963 | – | – | – | 40% | ✓ | 2026-12-07 `f4df7d5` |
-| [`timestep_floe_properties!`](steps/50_floe_properties.md) | yes | 254 | 43.5 | 56.7 | 10.1 | 6.65 | 1.89 | 6.53× | <1% | ✓ | 2026-12-07 `19188a9` |
-| [fracture check (`determine_fractures`, part of `fracture_floes!`)](steps/60_fracture_check.md) | no | 126 | 139 | 129 | 144 | – | – | – | 1% | ✓ | 2026-12-07 `f4df7d5` |
-| [`fracture_floes!` (including the fracture check)](steps/70_fracture_floes.md) | no | 170 | 160 | 171 | 176 | – | – | – | 1% | – | 2026-12-07 `f4df7d5` |
-| [`timestep_welding!`](steps/80_welding.md) | no | 794 | 684 | 779 | 669 | – | – | – | 3% | ✓ | 2026-12-07 `f4df7d5` |
-| [`simplify_floes!`](steps/90_simplify.md) | no | 2.57 | 2.56 | 2.59 | 2.60 | – | – | – | <1% | ✓ | 2026-12-07 `f4df7d5` |
-| [host ↔ device: `FixedWidthFloes`, `adapt`, `update_floes!`](steps/95_transfer.md) | yes | – | – | 30.9 | 34.7 | 70.3 | – | – | – | – | 2026-12-07 `f4df7d5` |
+| [`timestep_sim!` (whole timestep)](steps/00_timestep_sim.md) | partly | 73,420 | 29,300 | 69,750 | 31,040 | 30,740 | – | 0.953× | 100% | ✓ | 2026-12-09 `218f8f3` |
+| [`add_ghosts!` and removing the ghosts](steps/10_ghosts.md) | yes | 26.2 | 27.3 | 4.74 | 0.85 | 0.46 | 0.46 | 58.8× | <1% | ✓ | 2026-12-09 `218f8f3` |
+| [`timestep_collisions!`](steps/20_collisions.md) | no | 61,420 | 6,523 | 51,290 | 6,251 | – | – | – | 22% | ✓ | 2026-12-09 `218f8f3` |
+| [`timestep_ridging_rafting!`](steps/30_ridging_rafting.md) | no | 4,320 | 7,034 | 4,710 | 7,094 | – | – | – | 24% | ✓ | 2026-12-09 `218f8f3` |
+| [`timestep_coupling!`](steps/40_coupling.md) | no | 15,990 | 15,930 | 15,840 | 16,180 | – | – | – | 54% | ✓ | 2026-12-09 `218f8f3` |
+| [`timestep_floe_properties!`](steps/50_floe_properties.md) | yes | 507 | 59.2 | 177 | 10.2 | 0.39 | 0.32 | 152× | <1% | ✓ | 2026-12-09 `218f8f3` |
+| [fracture check (`determine_fractures`, part of `fracture_floes!`)](steps/60_fracture_check.md) | no | 195 | 202 | 197 | 200 | – | – | – | 1% | ✓ | 2026-12-09 `218f8f3` |
+| [`fracture_floes!` (including the fracture check)](steps/70_fracture_floes.md) | no | 233 | 245 | 233 | 252 | – | – | – | 1% | – | 2026-12-09 `218f8f3` |
+| [`timestep_welding!`](steps/80_welding.md) | no | 1,495 | 1,416 | 1,502 | 1,292 | – | – | – | 5% | ✓ | 2026-12-09 `218f8f3` |
+| [`simplify_floes!`](steps/90_simplify.md) | no | 5.00 | 5.04 | 5.03 | 5.30 | – | – | – | <1% | ✓ | 2026-12-09 `218f8f3` |
+| [host ↔ device: `FixedWidthFloes`, `adapt`, `update_floes!`](steps/95_transfer.md) | yes | – | – | 110 | 110 | 137 | – | – | – | – | 2026-12-09 `218f8f3` |
 
 Median time of one call in ms for 100,000 floes. ≈: extrapolated from fewer floes as t ∝ nᵇ, with the exponent b.
 
-Machine `laptop-i7-12700H`: 12th Gen Intel(R) Core(TM) i7-12700H, 1 socket, hyperthreading on, run on CPUs 0-11; GPU: NVIDIA GeForce RTX 3050 Ti Laptop GPU; Julia 1.12.7; not the locked package versions of `manifests/` (so not directly comparable); the reference input `b3e687377e05`.
+Machine `snellius-gpu_a100-18c`: Intel(R) Xeon(R) Platinum 8360Y CPU @ 2.40GHz, 1 socket, hyperthreading off, run on CPUs 18-35; GPU: NVIDIA A100-SXM4-40GB; Julia 1.13; not the locked package versions of `manifests/` (so not directly comparable); the reference input `d128dc5fe6a2`.
 <!-- overview:end -->
 
 - **baseline / current**: median time of one call in ms. The GPU columns show the ported
@@ -107,7 +107,18 @@ Results of different machines can't be compared, so each has its own folder
 (`BENCH_CPUS` or the Slurm job's), hyperthreading, the number of sockets of those CPUs and
 the GPU.
 
-The reference machine (`REFERENCE` in `summarize.jl`), `laptop-i7-12700H`:
+The reference machine (`REFERENCE` in `summarize.jl`) is `snellius-gpu_a100-18c`: a quarter
+of a `gpu_a100` node of Snellius (SURF),
+the Dutch national supercomputer, because many people working on Subzero can use it
+(`sbatch benchmark/snellius.sh`, see [How to run](#how-to-run)):
+
+- Intel Xeon Platinum 8360Y (2.4 GHz), 18 cores of one socket (the ones Slurm gives the job,
+  e.g. CPUs 18–35), no hyperthreading, 120 GiB RAM. The other quarters of the node can run
+  other jobs, which share the socket's memory bandwidth.
+- NVIDIA A100-SXM4-40GB, with full-rate Float64 (half of Float32), unlike consumer GPUs.
+- Julia 1.13 and the package versions in `manifests/`.
+
+Another machine, `laptop-i7-12700H`, which was the reference before:
 
 - Laptop, on AC power, `balanced` platform profile, `powersave` CPU governor.
 - Intel Core i7-12700H (6 P-cores with hyperthreading + 8 E-cores, 20 threads), 32 GB RAM.
@@ -117,8 +128,8 @@ The reference machine (`REFERENCE` in `summarize.jl`), `laptop-i7-12700H`:
   1/64 of Float32, as usual for consumer GPUs, so check correctness in Float64 and look at
   Float32 for speed. A datacenter GPU (A100/H100) with full-rate Float64 performs very
   differently.
-- Julia 1.12.7, CUDA.jl 6.4.2 (CUDA runtime 13.4), KernelAbstractions 0.9.45,
-  BenchmarkTools 1.8.0.
+- Its results were made with Julia 1.12.7 and package versions from before the lock (CUDA.jl
+  6.4.2, KernelAbstractions 0.9.45), so they aren't directly comparable with the reference.
 
 ### CPU cores
 
@@ -281,9 +292,12 @@ Several steps are ported at the same time, so:
    code. Its results are committed, so a PR only runs the current code of its step on a
    machine with baseline results. Baseline results of another commit aren't reused: to move
    the baseline, change `baseline-commit` and rerun the baseline on every machine.
-4. Without the reference machine, run `BENCH_MACHINE=<name> BENCH_STEPS=<step> run.sh`, which
-   also runs that step's baseline there (5–30 minutes), and commit `results/<name>/`. The
-   reference row is updated later, e.g. in a refresh of all steps.
+4. Run the step on the reference machine if you can: `BENCH_STEPS=<step> sbatch
+   benchmark/snellius.sh` (Slurm passes the environment variables to the job), and commit
+   `results/snellius-gpu_a100-18c/`. Without access to Snellius, run
+   `BENCH_MACHINE=<name> BENCH_STEPS=<step> run.sh`, which also runs that step's baseline
+   there (5–30 minutes), and commit `results/<name>/`. The reference row is updated later,
+   e.g. in a refresh of all steps.
 5. Dependencies of the benchmarks go in `Project.toml` in this folder; run
    `update-manifests.sh` after changing it. A PR that updates the lock changes the package
    versions of every step, so do that in a separate PR and rerun all steps.

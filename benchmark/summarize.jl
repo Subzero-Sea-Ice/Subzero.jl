@@ -10,12 +10,12 @@ const README = joinpath(DIR, "README.md")
 const START, STOP = "<!-- overview:start -->", "<!-- overview:end -->"
 const N = parse(Int, first(split(get(ENV, "BENCH_SIZES", "100000"), ",")))
 # The machine whose results are in README.md
-const REFERENCE = "laptop-i7-12700H"
+const REFERENCE = "snellius-gpu_a100-18c"
 # Checksum of the input of the reference results (see input_checksum in lib/input.jl)
-const REFERENCE_INPUT = "b3e687377e05"
+const REFERENCE_INPUT = "d128dc5fe6a2"
 # Julia major.minor of the reference results. Another Julia version makes another input and
 # can be faster or slower, so results of different Julia versions aren't directly comparable.
-const REFERENCE_JULIA = "1.12"
+const REFERENCE_JULIA = "1.13"
 # The step whose time is 100% in the "share of timestep" column
 const TIMESTEP = "00_timestep_sim"
 
