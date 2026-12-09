@@ -13,12 +13,13 @@ backend, `adapt` doesn't copy.
 
 ## Observations
 
-From the run of 2026-10-15 (100,000 floes, 12 threads on the P-cores):
+Snellius, 2026-12-09 (`88fb00a`), 18 threads, median ms:
 
 | backend | round trip | `FixedWidthFloes` | to device | to host | `update_floes!` |
 |---|--:|--:|--:|--:|--:|
-| CPU  | 46.6 | 30.6 | 0    | 0    | 16.7 |
-| CUDA | 78.0 | 31.0 | 11.9 | 23.0 | 17.6 |
+| CPU  | 118 | 83.7 | 0    | 0    | 34.4 |
+| CUDA | 143 | 81.6 | 14.7 | 12.8 | 33.6 |
 
-Median times in ms; the parts are measured separately. On CUDA, the round trip takes 12× as
-long as the `timestep_floe_properties!` kernels (6.6 ms).
+The parts are measured separately. Most of the time is spent on the host, in
+`FixedWidthFloes` and `update_floes!`, not in the copies. On CUDA, the round trip takes 370×
+as long as the `timestep_floe_properties!` kernels (0.39 ms).

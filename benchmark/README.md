@@ -13,7 +13,7 @@ Each step is a file in [`steps/`](steps/) with notes in `steps/NN_<name>.md`; re
 
 ## Overview
 
-The reference machine, `snellius-gpu_a100-18c` (see [Machines](#machines)). Every machine
+The reference machine is `snellius-gpu_a100-18c` (see [Machines](#machines)). Every machine
 has its own table in `results/<machine>/README.md`.
 
 <!-- overview:start -->
@@ -51,121 +51,72 @@ Machine `snellius-gpu_a100-18c`: Intel(R) Xeon(R) Platinum 8360Y CPU @ 2.40GHz, 
 ## Input
 
 `make_input.jl` builds the docs example `docs/literate/examples/shear_flow.jl` on a larger
-domain, with the same settings: periodic boundaries, shear ocean flow (0 → 0.5 → 0 m/s),
-`Δgrid = 2e3`, `hmean = 0.25`, `Δh = 0`, `Δt = 20`, concentration 0.75, `Float64`,
-`SubGridPointsGenerator(npoint_per_cell = 2)`, `rng = Xoshiro(1)`; collisions, coupling and
-simplification on, fractures, ridging/rafting and welding off. Instead of 50 floes on
-1e5 × 1e5 m, it asks for `nfloes = 10_000` on 1.416e6 × 1.416e6 m (same density, so the
-same floe size) and gets **10,021 floes** with 7.0 vertices on average. It then runs 100
-timesteps so that velocities, forces and interactions are realistic (2.4 interactions per floe
-on average, at most 7), and saves the floe fields as plain arrays in `floes_10k.jld2`, so
-both Subzero versions load exactly the same floes.
+domain with the same settings (periodic boundaries, shear ocean flow, `Δgrid = 2e3`,
+`Float64`, `rng = Xoshiro(1)`; collisions, coupling and simplification on, fractures,
+ridging/rafting and welding off): `nfloes = 10_000` on 1.416e6 × 1.416e6 m, the same floe
+density, which gives **9,985 floes** with 7.0 vertices on average (with Julia 1.13). It runs
+100 timesteps so that velocities, forces and interactions are realistic (2.4 interactions per
+floe on average), and saves the floes as plain arrays in `floes_10k.jld2`, so both Subzero
+versions load the same floes.
 
-**Reproducibility.** `run.sh` makes the input with 1 thread and the baseline, so a machine
-makes the same file every time. With more threads, the spin-up depends on the order in which
-threads get a lock in `timestep_collisions!`, and with the current code, the input would
-change with every commit that changes round-off. Other package versions can change the last
-bits, which the spin-up amplifies, so they are locked (see [How to run](#how-to-run)). The
-Julia version matters most: Julia 1.12 and 1.13 generate different Voronoi floe fields
-(10021 and 9985 floes) from the same rng. With the same Julia major.minor and locked
-packages, different CPUs make the same input (checked on an i7-12700H and a Xeon 8360Y).
-Every result records the first 12 hex digits of a SHA-256 of the input's contents (`input`,
-see `input_checksum` in `lib/input.jl`; not of the file, whose header has the Julia patch
-version) and the Julia version (`julia`), and each machine's table says if they aren't the
-reference's (`REFERENCE_INPUT` and `REFERENCE_JULIA` in `summarize.jl`). The file is 90 MB
-and not committed: `run.sh` makes it in a few minutes.
+The default size is **100,000 floes**: that field copied 10 times, each shifted by `Lx` in x,
+with the grid, domain and ocean copied the same way (`make_model` in `lib/input.jl`). Set
+`BENCH_SIZES` for other sizes; typical simulations have 100,000 to 1,000,000 floes.
 
-**Size.** Typical simulations have 100,000 to 1,000,000 floes. The default is **100,000
-floes**: the 10,021-floe field copied 10 times, each shifted by `Lx` in x, with the grid,
-periodic domain and shear flow copied the same way (`make_model` in `lib/input.jl`), so the
-density stays realistic. Set `BENCH_SIZES` for other sizes, e.g. 1,000,000 on an HPC system
-(see [Memory use](#memory-use)).
+**Reproducibility.** `run.sh` makes the input with 1 thread and the baseline, because with
+more threads the spin-up depends on which thread gets a lock first, and with the current code
+it would change with every commit that changes round-off. With the same Julia major.minor
+and the locked packages (see [How to run](#how-to-run)), every machine makes the same input
+(checked on an i7-12700H and a Xeon 8360Y); Julia 1.12 and 1.13 make different floe fields.
+Results record a checksum of the input's contents (`input`) and the Julia version, and the
+tables say if they aren't the reference's (`REFERENCE_INPUT` and `REFERENCE_JULIA` in
+`summarize.jl`). The file is 90 MB and not committed.
 
 ## What is measured
 
 BenchmarkTools, 20 samples per benchmark (`evals = 1`, at most 60 s). The garbage collector
 runs before every sample, and setup (e.g. a `deepcopy` of floes that a step changes) isn't
-timed. Every step file says what it measures and what its setup is. The baseline's per-event
-`@info` logging is silenced with a `NullLogger`.
+timed. Every step's notes say what it measures. The baseline's per-event `@info` logging is
+silenced with a `NullLogger`.
 
-**Extrapolation.** Collisions check every pair of floes (O(n²)), so some baseline steps are
-too slow for 1,000,000 floes. They set `extrapolate_above` (100,000) and `extrapolate_from`
-(25,000, 50,000, 100,000): above that size, they run on the smaller sizes, fit `t = a nᵇ` to
-the median times, and the overview shows `≈` with `b` in a footnote. The same applies to the
-current code of unported steps. Ported code must run at the sizes in `BENCH_SIZES`.
+**Extrapolation.** Some baseline steps are too slow for 1,000,000 floes (collisions are
+O(n²)). Above `extrapolate_above`, they run on the sizes in `extrapolate_from`, fit
+`t = a nᵇ`, and the table shows `≈` with `b`. The same applies to the current code of
+unported steps. Ported code must run at the sizes in `BENCH_SIZES`.
 
 **Correctness check.** The baseline saves its result on 1,000 floes (or `check_n`) in the
 work directory. The current code compares its result on every backend with it: the maximum
 difference relative to the largest value of each field, and whether all fields are
 `isapprox`. Steps that use the rng in a threaded loop can't be checked.
 
+**Memory.** A run of all steps with 100,000 floes peaks at 7–9 GB of host memory (max RSS)
+and 0.8 GB on the GPU (Snellius, 2026-12-09). For 1,000,000 floes the grid alone has 50
+million cells, so run those on an HPC node. `bench.jl` prints its peak memory use at the end.
+
 ## Machines
 
 Results of different machines can't be compared, so each has its own folder
-`results/<machine>/` (`BENCH_MACHINE`, default: the host name) with its overview table in
-`README.md`. The results files record the date, Subzero commit, CPU, the CPUs used
-(`BENCH_CPUS` or the Slurm job's), hyperthreading, the number of sockets of those CPUs and
-the GPU.
+`results/<machine>/` (`BENCH_MACHINE`, default: the host name). The results files record the
+date, Subzero commit, Julia version, package lock, CPU, the CPUs used, hyperthreading,
+sockets and GPU.
 
-The reference machine (`REFERENCE` in `summarize.jl`) is `snellius-gpu_a100-18c`: a quarter
-of a `gpu_a100` node of Snellius (SURF),
-the Dutch national supercomputer, because many people working on Subzero can use it
-(`sbatch benchmark/snellius.sh`, see [How to run](#how-to-run)):
+The reference machine (`REFERENCE` in `summarize.jl`) is `snellius-gpu_a100-18c`, a quarter
+of a `gpu_a100` node of Snellius (SURF), which many people working on Subzero can use:
+18 cores of one Intel Xeon Platinum 8360Y (2.4 GHz, no hyperthreading) and one NVIDIA A100
+40 GB. Other jobs can run on the rest of the node and share the socket's memory bandwidth.
+The A100 runs Float64 at half its Float32 speed; consumer GPUs run it at 1/32 to 1/64, so on
+those, check correctness in Float64 and look at Float32 for speed.
 
-- Intel Xeon Platinum 8360Y (2.4 GHz), 18 cores of one socket (the ones Slurm gives the job,
-  e.g. CPUs 18–35), no hyperthreading, 120 GiB RAM. The other quarters of the node can run
-  other jobs, which share the socket's memory bandwidth.
-- NVIDIA A100-SXM4-40GB, with full-rate Float64 (half of Float32), unlike consumer GPUs.
-- Julia 1.13 and the package versions in `manifests/`.
+Other machines: `laptop-i7-12700H` (the reference before, with an RTX 3050 Ti) and
+`thinkpad-p14s` (Ryzen AI 9 HX PRO 470 with a Radeon 890M, older results that aren't
+directly comparable).
 
-Another machine, `laptop-i7-12700H`, which was the reference before:
-
-- Laptop, on AC power, `balanced` platform profile, `powersave` CPU governor.
-- Intel Core i7-12700H (6 P-cores with hyperthreading + 8 E-cores, 20 threads), 32 GB RAM.
-  The benchmarks use the 12 threads of the P-cores only (CPUs 0–11), see
-  [CPU cores](#cpu-cores).
-- NVIDIA GeForce RTX 3050 Ti Laptop GPU, 4 GB, driver 580.178.04. Its Float64 throughput is
-  1/64 of Float32, as usual for consumer GPUs, so check correctness in Float64 and look at
-  Float32 for speed. A datacenter GPU (A100/H100) with full-rate Float64 performs very
-  differently.
-- Its results were made with Julia 1.12.7 and package versions from before the lock (CUDA.jl
-  6.4.2, KernelAbstractions 0.9.45), so they aren't directly comparable with the reference.
-
-### CPU cores
-
-The i7-12700H has P-cores (up to 4.7 GHz, hyperthreading, CPUs 0–11) and E-cores (up to
-3.5 GHz, no hyperthreading, CPUs 12–19). Julia doesn't pin threads, so an unpinned 1-thread
-run lands on either type, and a run on all cores mixes them. Median ms for 50,000 floes
-(2026-10-15, pinned with `taskset`):
-
-| CPUs | collisions (baseline) | coupling (baseline) | floe properties (baseline) | floe properties (current CPU kernels) |
-|---|--:|--:|--:|--:|
-| 1 thread, unpinned | 7,669 | 2,640 | 131 | 19.5 |
-| 1 thread, P-core | 8,466 | 2,500 | 121 | 17.5 |
-| 1 thread, E-core | 11,963 | 3,890 | 200 | 33.4 |
-| 6 threads, P-cores, no hyperthreading | 2,710 | 2,686 | 26.7 | 6.73 |
-| 12 threads, P-cores with hyperthreading | 2,087 | 2,795 | 24.3 | 3.63 |
-| 14 threads, P-cores without hyperthreading + E-cores | 1,766 | 2,760 | 20.5 | 3.59 |
-| 20 threads, unpinned | 1,611 | 2,640 | 16.8 | 2.60 |
-
-An E-core is 1.4–1.9× slower than a P-core; hyperthreading makes 12 threads 1.3–1.9× faster
-than 6; the E-cores add another 10–40% but mix two speeds; coupling doesn't use threads. So
-`run.sh` runs on the P-cores only (`taskset -c 0-11`, 12 threads), also for 1 thread: that's
-comparable between runs and closer to an HPC node with one type of core. Set `BENCH_CPUS` to
-choose, e.g. `BENCH_CPUS=0-19` for all cores.
-
-On other machines:
-
-- **One type of core** (most desktops and HPC nodes): all CPUs the process may use (in Slurm,
-  the job's), one thread each, including hyperthreads. The warnings below only look at those
-  CPUs.
-- **Other fast + slow core CPUs** (AMD Zen 5 + Zen 5c, ARM big.LITTLE) aren't detected:
-  `run.sh` warns if maximum frequencies differ by more than 20%; set `BENCH_CPUS` to the fast
-  ones.
-- **More than one socket**: unpinned threads, and their memory, move between sockets.
-  `run.sh` warns; set `BENCH_CPUS` to one socket's CPUs (see `lscpu`) for less noise.
-- **macOS**: no `taskset`, so no pinning and no `BENCH_CPUS`; hyperthreading and sockets are
-  recorded as unknown.
+**CPUs.** `run.sh` runs on all CPUs the process may use (in Slurm, the job's), one thread
+each, and the 1-thread runs on the same CPUs. On Intel CPUs with P-cores and E-cores it uses
+the P-cores only: an E-core is up to 2× slower, and mixing them makes runs less comparable.
+It warns if other CPUs have cores with different maximum frequencies (AMD Zen 5 + Zen 5c, ARM
+big.LITTLE) or span more than one socket; set `BENCH_CPUS` (a `taskset` list) then. On macOS
+there's no `taskset`, so no pinning.
 
 ## How to run
 
@@ -173,51 +124,38 @@ On other machines:
 REPO=/path/to/Subzero.jl            # checked out at the commit to benchmark
 WORK=$(mktemp -d)                   # work directory for environments, input, and logs
 $REPO/benchmark/setup.sh "$WORK"    # clone at the baseline + env-baseline and env-current
-cd "$WORK" && BENCH_MACHINE=<name> $REPO/benchmark/run.sh   # e.g. laptop-i7-12700H
+cd "$WORK" && BENCH_MACHINE=<name> $REPO/benchmark/run.sh
 rm -rf "$WORK"                      # clean up afterwards
 ```
 
-On Snellius, `sbatch benchmark/snellius.sh` does all of this on a quarter of a `gpu_a100`
-node (18 cores, one A100); see the comments in the script.
+On Snellius, `sbatch benchmark/snellius.sh` does all of this; see the comments in the script.
+All steps take about 80 minutes there.
+
+`run.sh` installs the locked package versions, makes the input unless `floes_10k.jld2` is in
+the work directory (a few minutes), runs `bench.jl baseline` and `bench.jl current` with 1
+and `BENCH_THREADS` threads (the 1-thread current run on the CPU only), and updates the
+overview tables with `summarize.jl`. It skips baseline steps that already have results for
+that number of threads, input, baseline commit, Julia major.minor and lock. Results go to
+`results/<machine>/NN_<name>.toml` here, the output to `logs/` in the work directory. To run
+some steps only, e.g. after porting one: `BENCH_STEPS=collisions run.sh`.
 
 **Package versions are locked.** `manifests/<env>/` has the project and one manifest per
 Julia version (`Manifest-v1.13.toml`) of each environment, made by `update-manifests.sh`.
-`setup.sh` and `run.sh` install exactly those versions (`lib/install_env.jl`), and stop if
-the Julia version has no manifest or if the lock no longer fits the Subzero being benchmarked
-(a new dependency or compat bound): run `update-manifests.sh` then and commit the result.
-Results record the lock they were made with (`manifest`), baseline results of another lock
-aren't reused, and the tables say if results aren't of the current lock. Every machine
-installs both CUDA.jl and AMDGPU.jl (about 1.3 GB, and 30 MB), so that they all get the same
-versions, but only precompiles and benchmarks the ones in `BENCH_GPU`: CUDA if `nvidia-smi`
-is found and AMDGPU if `rocminfo` or `rocm-smi` is (e.g. `BENCH_GPU=AMDGPU`, or `""` for
-none).
+`setup.sh` and `run.sh` install exactly those versions, and stop if the Julia version has no
+manifest or the lock no longer fits the Subzero being benchmarked (a new dependency or compat
+bound): run `update-manifests.sh` then and commit the result. Results record the lock
+(`manifest`), and baseline results of another lock aren't reused. Every machine installs both
+CUDA.jl and AMDGPU.jl, so that all get the same versions, but only uses those in `BENCH_GPU`:
+CUDA if `nvidia-smi` is found and AMDGPU if `rocminfo` or `rocm-smi` is (e.g.
+`BENCH_GPU=AMDGPU`, or `""` for none).
 
-The baseline commit is `BENCH_BASELINE` or, by default, the one in `baseline-commit`
-(017ecf2); setup.sh also takes it as its second argument. `run.sh` stops if the work
-directory's baseline clone is at another commit: make a new work directory then.
+The baseline commit is `BENCH_BASELINE` or the one in `baseline-commit` (017ecf2). `run.sh`
+stops if the work directory's baseline clone is at another commit: make a new work directory
+then.
 
-The benchmarks use AMDGPU.jl's default memory pool. Since AMDGPU 2.11, the default pool on
-Linux can be shared with other processes (for GPU-aware MPI), but allocating from it is much
-slower than from the pool of older versions: about 0.2 ms per array on a Radeon 890M, against
-about 1 µs. With 100,000 floes, that's about 6 ms more for each `adapt` to the device, which
-doubles the time of `adapt to device`. Copying is just as fast with both pools. Results
-record the pool type of AMDGPU runs as `memory_pool`, and the log prints it after the HIP
-runtime.
-
-`run.sh`, on the CPUs in `BENCH_CPUS` with `BENCH_THREADS` threads:
-
-0. Installs the locked package versions in the environments (quick if they're installed).
-1. `make_input.jl 10000 100 floes_10k.jld2`: the input, with 1 thread and the baseline (a few
-   minutes), unless `floes_10k.jld2` is in the work directory.
-2. `bench.jl baseline` with 1 and `BENCH_THREADS` threads, skipping steps with baseline
-   results for that number of threads, this input checksum, baseline commit, Julia
-   major.minor and lock.
-3. `bench.jl current` with 1 thread (`BENCH_BACKENDS=CPU`) and `BENCH_THREADS` threads (CPU
-   and GPUs).
-4. `summarize.jl` updates the overview tables.
-
-Results go to `results/<machine>/NN_<name>.toml` here, output to `logs/` in the work
-directory. To run some steps only, e.g. after porting one: `BENCH_STEPS=collisions run.sh`.
+AMDGPU runs use AMDGPU.jl's default memory pool and record its type (`memory_pool`). Since
+AMDGPU 2.11, allocating from it is much slower (about 0.2 ms per array on a Radeon 890M,
+against 1 µs before), which doubles the time of `adapt to device` with 100,000 floes.
 
 | Variable | Meaning | Default |
 |---|---|---|
@@ -230,7 +168,7 @@ directory. To run some steps only, e.g. after porting one: `BENCH_STEPS=collisio
 | `BENCH_FLOES` | input file | `floes_10k.jld2` |
 | `BENCH_FORCE=1` | rerun the baseline even if its results exist | |
 | `BENCH_BASELINE` (`setup.sh`, `run.sh`) | baseline commit | the one in `baseline-commit` |
-| `BENCH_CPUS` (`run.sh`) | CPUs to run on, as a `taskset` list | the fast cores if there are fast and slow ones, else all |
+| `BENCH_CPUS` (`run.sh`) | CPUs to run on, as a `taskset` list | the P-cores on Intel CPUs with P- and E-cores, else all |
 | `BENCH_THREADS` (`run.sh`) | number of threads | the number of CPUs in `BENCH_CPUS` |
 
 Lists are comma-separated.
@@ -301,18 +239,3 @@ Several steps are ported at the same time, so:
 5. Dependencies of the benchmarks go in `Project.toml` in this folder; run
    `update-manifests.sh` after changing it. A PR that updates the lock changes the package
    versions of every step, so do that in a separate PR and rerun all steps.
-
-## Memory use
-
-Measured with an earlier version (`timestep_floe_properties!` only, 20 threads, CPU and
-CUDA backends):
-
-| Floes | host (max RSS) | GPU |
-|---:|---:|---:|
-| 100,000 | 2.7 GB | 0.32 GB |
-| 200,000 | 3.8 GB | 0.49 GB |
-| 400,000 | 5.7 GB | 0.86 GB |
-
-That's about 1 GB (host) and 0.18 GB (GPU) per 100,000 floes. Steps that need the grid, ocean
-and atmosphere need more: for 1,000,000 floes, the grid has about 50 million cells, so
-run 1,000,000 floes on an HPC system. `bench.jl` prints its peak memory use at the end.

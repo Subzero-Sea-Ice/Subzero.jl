@@ -15,8 +15,8 @@
 #
 #     BENCH_GPU=CUDA benchmark/setup.sh ~/subzero-benchmark
 #
-# To compare with the results of other machines, copy the input they used (floes_10k.jld2)
-# into the work directory first. Otherwise the first job makes a new one.
+# The first job also makes the input (floes_10k.jld2, a few minutes). With the same Julia
+# version and the locked packages, it's the same as on other machines.
 #
 # The results go to benchmark/results/snellius-<partition>-<cores>c/ in the repository.
 #
