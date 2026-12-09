@@ -69,6 +69,10 @@ logged() {
     } | tee "$log"
 }
 mkdir -p logs
+# The current environment's manifest is from setup.sh, made with the Subzero of that time:
+# update it to the dependencies of the commit to benchmark. Without auto-precompile, as in
+# setup.sh. This needs internet access if the commit added a dependency.
+JULIA_PKG_PRECOMPILE_AUTO=0 julia --project=env-current -e 'using Pkg; Pkg.resolve(); Pkg.instantiate()'
 # The input is made with 1 thread and the baseline, so it doesn't depend on the number of
 # threads or on the commit being benchmarked (see make_input.jl)
 [ -f "${BENCH_FLOES:-floes_10k.jld2}" ] || logged logs/make_input.txt $PIN julia -t 1 --project=env-baseline "$DIR/make_input.jl" 10000 100 floes_10k.jld2
