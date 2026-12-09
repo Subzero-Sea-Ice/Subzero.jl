@@ -9,7 +9,7 @@
 #
 #     sbatch --partition=gpu_h100 --cpus-per-task=16 benchmark/snellius.sh
 #
-# The first job makes the work directory with setup.sh: the baseline worktree and the Julia
+# The first job makes the work directory with setup.sh: a clone at the baseline and the Julia
 # environments, with CUDA.jl. That needs internet access. If the compute nodes don't have
 # it, run this on a login node first (it doesn't need a GPU):
 #
@@ -43,7 +43,7 @@ lscpu | grep -E "^(Model name|Socket|Core|Thread|NUMA node)"
 nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv
 
 if [ ! -f "$WORK/setup-done" ]; then
-    [ -d "$WORK/env-current" ] && { echo "$WORK exists but its setup didn't finish: remove it, run git worktree prune and resubmit"; exit 1; }
+    [ -d "$WORK/env-current" ] && { echo "$WORK exists but its setup didn't finish: remove it and resubmit"; exit 1; }
     BENCH_GPU=CUDA "$REPO/benchmark/setup.sh" "$WORK"
 fi
 cd "$WORK"

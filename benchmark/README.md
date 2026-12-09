@@ -157,9 +157,9 @@ On other machines:
 ```sh
 REPO=/path/to/Subzero.jl            # checked out at the commit to benchmark
 WORK=$(mktemp -d)                   # work directory for environments, input, and logs
-$REPO/benchmark/setup.sh "$WORK"    # worktree of the baseline + env-baseline and env-current
+$REPO/benchmark/setup.sh "$WORK"    # clone at the baseline + env-baseline and env-current
 cd "$WORK" && BENCH_MACHINE=<name> $REPO/benchmark/run.sh   # e.g. laptop-i7-12700H
-git -C $REPO worktree remove "$WORK/subzero-baseline"   # clean up afterwards
+rm -rf "$WORK"                      # clean up afterwards
 ```
 
 On Snellius, `sbatch benchmark/snellius.sh` does all of this on a quarter of a `gpu_a100`
@@ -169,7 +169,7 @@ node (18 cores, one A100); see the comments in the script.
 `rocminfo` or `rocm-smi` is; choose with `BENCH_GPU` (e.g. `BENCH_GPU=AMDGPU`, or `""` for
 none). The baseline commit is `BENCH_BASELINE` or, by default, the one in `baseline-commit`
 (017ecf2); setup.sh also takes it as its second argument. `run.sh` stops if the work
-directory's baseline worktree is at another commit: make a new work directory then.
+directory's baseline clone is at another commit: make a new work directory then.
 
 The benchmarks use AMDGPU.jl's default memory pool. Since AMDGPU 2.11, the default pool on
 Linux can be shared with other processes (for GPU-aware MPI), but allocating from it is much

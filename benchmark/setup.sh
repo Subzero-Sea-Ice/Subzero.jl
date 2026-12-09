@@ -1,6 +1,6 @@
 #!/bin/bash
-# Create the work directory: a worktree of the baseline and one Julia environment per
-# Subzero version. Usage: setup.sh <workdir> [baseline-ref]
+# Create the work directory: a shallow clone of the baseline commit and one Julia
+# environment per Subzero version. Usage: setup.sh <workdir> [baseline-ref]
 # The baseline is BENCH_BASELINE, or by default the commit in baseline-commit: main before
 # the GPU work.
 # The GPU package for the current environment is CUDA if nvidia-smi is found, AMDGPU if
@@ -21,7 +21,13 @@ DIR=$(dirname "$(realpath "$0")")
 REPO=$(git -C "$DIR" rev-parse --show-toplevel)
 WORK=$1; REF=${2:-${BENCH_BASELINE:-$(cat "$DIR/baseline-commit")}}
 mkdir -p "$WORK/env-baseline" "$WORK/env-current" && cd "$WORK"
-git -C "$REPO" worktree add --detach "$PWD/subzero-baseline" "$REF"
+# A shallow clone of only the baseline commit (about 10 MB; a full clone of the repository
+# is about 3 GB), rather than a worktree, so that removing the work directory is all the
+# cleanup. file:// makes git fetch only that commit instead of copying the whole repository.
+SHA=$(git -C "$REPO" rev-parse --verify "$REF^{commit}")
+git init --quiet subzero-baseline
+git -C subzero-baseline fetch --quiet --depth 1 "file://$REPO" "$SHA"
+git -C subzero-baseline checkout --quiet --detach "$SHA"
 cp "$DIR/Project.toml" env-baseline/
 cp "$DIR/Project.toml" env-current/
 julia --project=env-current -e "using Pkg; Pkg.develop(path=\"$REPO\"); $ADD_GPU Pkg.instantiate(); Pkg.precompile()"
