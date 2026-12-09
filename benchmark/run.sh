@@ -68,6 +68,16 @@ logged() {
         echo "Finished $(date '+%F %T') after $(minutes $((SECONDS - start)))"
     } | tee "$log"
 }
+# The baseline worktree must be at the baseline commit. A work directory made with an older
+# baseline would otherwise go on benchmarking it.
+BASELINE=${BENCH_BASELINE:-$(cat "$DIR/baseline-commit")}
+WANT=$(git -C "$DIR" rev-parse --verify --quiet "$BASELINE^{commit}") || { echo "Unknown baseline commit $BASELINE"; exit 1; }
+HAVE=$(git -C subzero-baseline rev-parse HEAD 2> /dev/null) || { echo "No baseline worktree in $PWD: run setup.sh first"; exit 1; }
+if [ "$HAVE" != "$WANT" ]; then
+    echo "The baseline worktree $PWD/subzero-baseline is at $(git -C subzero-baseline rev-parse --short HEAD), not at the baseline $BASELINE."
+    echo "Remove the work directory, run git worktree prune and setup.sh again (set BENCH_BASELINE for another baseline)."
+    exit 1
+fi
 mkdir -p logs
 # The current environment's manifest is from setup.sh, made with the Subzero of that time:
 # update it to the dependencies of the commit to benchmark. Without auto-precompile, as in

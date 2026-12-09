@@ -1,7 +1,8 @@
 #!/bin/bash
 # Create the work directory: a worktree of the baseline and one Julia environment per
 # Subzero version. Usage: setup.sh <workdir> [baseline-ref]
-# The baseline is main before the GPU work (017ecf2) by default.
+# The baseline is BENCH_BASELINE, or by default the commit in baseline-commit: main before
+# the GPU work.
 # The GPU package for the current environment is CUDA if nvidia-smi is found, AMDGPU if
 # rocminfo or rocm-smi is found. Set BENCH_GPU (e.g. CUDA, AMDGPU, or "CUDA AMDGPU") to choose.
 set -e
@@ -18,7 +19,7 @@ ADD_GPU=""
 [ -n "$GPU_PKGS" ] && ADD_GPU="Pkg.add([$GPU_PKGS]);"
 DIR=$(dirname "$(realpath "$0")")
 REPO=$(git -C "$DIR" rev-parse --show-toplevel)
-WORK=$1; REF=${2:-017ecf2}
+WORK=$1; REF=${2:-${BENCH_BASELINE:-$(cat "$DIR/baseline-commit")}}
 mkdir -p "$WORK/env-baseline" "$WORK/env-current" && cd "$WORK"
 git -C "$REPO" worktree add --detach "$PWD/subzero-baseline" "$REF"
 cp "$DIR/Project.toml" env-baseline/

@@ -139,12 +139,13 @@ function save_results!(step, env, records, checks)
 end
 
 # True if the results file has the baseline's primary timing for every size in SIZES with
-# this number of threads, measured on the same input
+# this number of threads, measured with the same baseline commit on the same input
 function has_baseline(step)
     timings = get(read_results(step), "timing", [])
     all(SIZES) do n
         any(r -> r["env"] == "baseline" && r["threads"] == Threads.nthreads() && r["n"] == n &&
-            r["primary"] && get(r, "input", "") == input_checksum(), timings)
+            r["primary"] && get(r, "input", "") == input_checksum() &&
+            get(r, "commit", "") == subzero_commit(), timings)
     end
 end
 

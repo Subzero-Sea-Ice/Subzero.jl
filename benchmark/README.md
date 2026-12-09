@@ -167,7 +167,9 @@ node (18 cores, one A100); see the comments in the script.
 
 `setup.sh` adds CUDA.jl to the current environment if `nvidia-smi` is found and AMDGPU.jl if
 `rocminfo` or `rocm-smi` is; choose with `BENCH_GPU` (e.g. `BENCH_GPU=AMDGPU`, or `""` for
-none). Its second argument is the baseline commit (default 017ecf2).
+none). The baseline commit is `BENCH_BASELINE` or, by default, the one in `baseline-commit`
+(017ecf2); setup.sh also takes it as its second argument. `run.sh` stops if the work
+directory's baseline worktree is at another commit: make a new work directory then.
 
 The benchmarks use AMDGPU.jl's default memory pool. Since AMDGPU 2.11, the default pool on
 Linux can be shared with other processes (for GPU-aware MPI), but allocating from it is much
@@ -200,6 +202,7 @@ directory. To run some steps only, e.g. after porting one: `BENCH_STEPS=collisio
 | `BENCH_BACKENDS` | from `CPU`, `CUDA`, `AMDGPU` | `CPU` + each of CUDA.jl and AMDGPU.jl in the environment with a working GPU |
 | `BENCH_FLOES` | input file | `floes_10k.jld2` |
 | `BENCH_FORCE=1` | rerun the baseline even if its results exist | |
+| `BENCH_BASELINE` (`setup.sh`, `run.sh`) | baseline commit | the one in `baseline-commit` |
 | `BENCH_CPUS` (`run.sh`) | CPUs to run on, as a `taskset` list | the fast cores if there are fast and slow ones, else all |
 | `BENCH_THREADS` (`run.sh`) | number of threads | the number of CPUs in `BENCH_CPUS` |
 
@@ -258,9 +261,10 @@ Several steps are ported at the same time, so:
    julia benchmark/summarize.jl && git add benchmark/README.md benchmark/results/*/README.md
    ```
 
-3. The baseline is pinned to 017ecf2, not `main`, which gets the GPU code. Its results are
-   committed, so a PR only runs the current code of its step on a machine with baseline
-   results.
+3. The baseline is pinned to 017ecf2 (in `baseline-commit`), not `main`, which gets the GPU
+   code. Its results are committed, so a PR only runs the current code of its step on a
+   machine with baseline results. Baseline results of another commit aren't reused: to move
+   the baseline, change `baseline-commit` and rerun the baseline on every machine.
 4. Without the reference machine, run `BENCH_MACHINE=<name> BENCH_STEPS=<step> run.sh`, which
    also runs that step's baseline there (5–30 minutes), and commit `results/<name>/`. The
    reference row is updated later, e.g. in a refresh of all steps.
