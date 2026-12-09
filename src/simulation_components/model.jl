@@ -67,6 +67,29 @@ struct Model{FT, GT, DT, FLT}
     end
 end
 
+struct DeviceModel{
+    G<:DeviceRegRectilinearGrid,
+    O<:DeviceOcean,
+    A<:DeviceAtmos,
+    D<:DeviceDomain,
+}
+    grid::G
+    ocean::O
+    atmos::A
+    domain::D
+    #Floes are not implemented while porting the code to GPU
+    # floes::FixedWidthFloes
+end
+
+Adapt.@adapt_structure DeviceModel
+
+DeviceModel(model::Model) = DeviceModel(
+    DeviceRegRectilinearGrid(model.grid),
+    DeviceOcean(model.ocean),
+    DeviceAtmos(model.atmos),
+    DeviceDomain(model.domain),
+)
+
 """
     Model{FT, GT, DT, FLT} 
 

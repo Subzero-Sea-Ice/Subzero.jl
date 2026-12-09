@@ -1,4 +1,4 @@
-export AbstractRectilinearGrid, RegRectilinearGrid
+export AbstractRectilinearGrid, RegRectilinearGrid, DeviceRegRectilinearGrid
 
 # See CellFloes documentation below
 struct CellFloes{FT<:AbstractFloat}
@@ -114,6 +114,66 @@ struct RegRectilinearGrid{FT}<:AbstractRectilinearGrid{FT}
     yf::FT
     floe_locations::Matrix{CellFloes{FT}}
 end
+
+#=
+    GridLines(FT, g0, Δg, gf)
+
+The positions of the grid lines on one axis, as the interpolation uses them, in float type FT:
+- `lines[k]`, line k, for k = 1, ..., N + 1;
+- `below[k]` and `above[k]`, line k moved by -L and +L (L = gf - g0), used across a periodic
+  boundary: there, line N + 1 is `above[1]`, not `lines[N + 1]`;
+- `window_start[m]`, where a window of lines that starts at line m begins, used with open
+  boundaries (see `axis_stencil`);
+- `step`, the distance between lines.
+They are computed from the range `g0:Δg:gf` on the host, so they round as the range does: e.g.
+`below[k]` can differ from `lines[k] - L`, and `window_start[m]` from `lines[m]`.
+=#
+struct GridLines{FT, V<:AbstractVector{FT}}
+    lines::V
+    below::V
+    above::V
+    window_start::V
+    step::FT
+end
+
+Adapt.@adapt_structure GridLines
+
+function GridLines(::Type{FT}, g0, Δg, gf) where FT
+    gl = FT(g0):FT(Δg):FT(gf)
+    L = FT(gf) - FT(g0)
+    n = length(gl)
+    return GridLines(FT[gl[k] for k in 1:n], FT[x for x in gl .- L], FT[x for x in gl .+ L],
+        FT[first(gl[m:n]) for m in 1:n], FT(step(gl)))
+end
+
+struct DeviceRegRectilinearGrid{FT<:AbstractFloat, GL<:GridLines{FT}}
+    Nx::Int
+    Ny::Int
+    Δx::FT
+    Δy::FT
+    x0::FT
+    xf::FT
+    y0::FT
+    yf::FT
+    xlines::GL
+    ylines::GL
+end
+
+Adapt.@adapt_structure DeviceRegRectilinearGrid
+
+DeviceRegRectilinearGrid(grid::RegRectilinearGrid{FT}) where FT = DeviceRegRectilinearGrid(
+    grid.Nx,
+    grid.Ny,
+    grid.Δx,
+    grid.Δy,
+    grid.x0,
+    grid.xf,
+    grid.y0,
+    grid.yf,
+    GridLines(FT, grid.x0, grid.Δx, grid.xf),
+    GridLines(FT, grid.y0, grid.Δy, grid.yf),
+)
+
 
 """
     RegRectilinearGrid{FT} <: AbstractRectilinearGrid{FT}

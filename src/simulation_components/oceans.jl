@@ -98,6 +98,20 @@ struct Ocean{FT<:AbstractFloat}
     end
 end
 
+struct DeviceOcean{FT<:AbstractFloat, M<:AbstractArray{FT, 2}}
+    u::M
+    v::M
+    hflx_factor::M
+end
+
+Adapt.@adapt_structure DeviceOcean
+
+DeviceOcean(ocean::Ocean) = DeviceOcean(
+    ocean.u,
+    ocean.v,
+    ocean.hflx_factor,
+)
+
 const U_DEF = "`u::Union{Real, Matrix{Real}}`: user can either provide a single u-velocity value \
 (a constant field the size of the `grid` will be created) or provide a matrix field of  u-velocity values"
 const V_DEF = "`v::Union{Real, Matrix{Real}}`: user can either provide a single v-velocity value \
