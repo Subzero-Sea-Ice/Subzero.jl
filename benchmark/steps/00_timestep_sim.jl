@@ -17,13 +17,9 @@ timestep_sim_settings(floes) = (;
 baseline_sim(n) = input_simulation(n; timestep_sim_settings(load_floes(n))...)
 current_sim(n, backend) = input_simulation(n; backend, timestep_sim_settings(load_floes(n))...)
 
-# A function that runs timestep t of `sim`. The current timestep_sim! also takes the grid,
-# ocean, atmosphere and domain on the device, made once per simulation as in run!.
+# A function that runs timestep t of `sim`. 
 baseline_step(sim) = t -> Subzero.timestep_sim!(sim, t)
-function current_step(sim)
-    dev_model = adapt(sim.backend, Subzero.DeviceModel(sim.model))
-    return t -> Subzero.timestep_sim!(sim, dev_model, t)
-end
+current_step(sim) = baseline_step(sim)
 
 function bench_timestep_sim!(ctx, step!)
     tstep = Ref(0)
