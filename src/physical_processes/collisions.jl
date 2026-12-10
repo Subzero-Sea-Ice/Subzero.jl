@@ -156,15 +156,16 @@ function calc_elastic_forces(p1, p2, regions, region_areas, force_factor::FT) wh
     return force, fpoint, overlap, Δl_lst
 end
 
-# Get velocity of a point, assumed to be on given floe. Includes the rotational velocity
-# broken down into x- and y-directions.
+#= Get velocity of a point, assumed to be on given floe. Includes the rotational velocity
+broken down into x- and y-directions. The floe rotates anticlockwise at ξ about its centroid
+so a point at (dx, dy) from the centroid moves at ξ⋅(-dy, dx), perpendicular to (dx, dy). =#
 function _get_velocity(
     floe::FloeType{FT},
     x::FT,
     y::FT,
 ) where {FT}
-    u = floe.u + floe.ξ * (x - floe.centroid[1])
-    v = floe.v + floe.ξ * (y - floe.centroid[2])
+    u = floe.u - floe.ξ * (y - floe.centroid[2])
+    v = floe.v + floe.ξ * (x - floe.centroid[1])
     return u, v
 end
 
