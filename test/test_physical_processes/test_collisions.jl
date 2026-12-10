@@ -186,6 +186,19 @@
         Subzero.floe_domain_interaction!(corner_floe, collision_domain, consts, Δt, max_overlap)
         @test all(corner_floe.interactions[:, xforce] .<= 0)
         @test all(corner_floe.interactions[:, yforce] .<= 0)
+
+        #= Test that friction between a rotating floe and a wall acts against the spin
+	(in both spin directions). The floe is pressed against the east wall. =#
+        for ξ in (1e-5, -1e-5)
+            spinning_floe = Floe([[[9.9e4, -1e3], [1.01e5, -1e3], [1.01e5, 1e3],
+                [9.9e4, 1e3], [9.9e4, -1e3]]], hmean)
+            spinning_floe.ξ = ξ
+            Subzero.floe_domain_interaction!(spinning_floe, collision_domain, consts, Δt,
+                max_overlap)
+            Subzero._calc_torque!(spinning_floe)
+            @test sign(spinning_floe.interactions[1, yforce]) == -sign(ξ)
+            @test sign(spinning_floe.interactions[1, torque]) == -sign(ξ)
+        end
     end
     
     @testset "Add Ghosts" begin
