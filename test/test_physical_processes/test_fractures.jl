@@ -244,5 +244,34 @@
         @test length(floes) == 8
         @test all(floes.id .== [3, 4, 5, 6, 7, 8, 9, 10])
         @test all(floes.parent_ids .== [[], [], [2], [2], [2], [1], [1], [1]])
+
+        #= Test that the floes marked to fuse still fuse with the right floes after a floe
+        in an earlier row fractures, which removes its row =#
+        box(x0, x1, y0, y1) = [[[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]]
+        floes = StructArray([
+            Floe(box(0.0, 1e4, 0.0, 1e4), 0.25),  # fractures
+            Floe(box(2e4, 2.2e4, 2e4, 2.2e4), 0.25),  # fuses with the next floe
+            Floe(box(2.1e4, 2.25e4, 2e4, 2.15e4), 0.25),
+            Floe(box(4e3, 6e3, 4e3, 6e3), 0.25),  # was to fuse with the fracturing floe
+        ])
+        floes.id .= 1:4
+        floes.stress_accum[1] .= [1e6 0; 0 1e6]
+        for (i, j) in ((1, 4), (2, 3), (3, 2), (4, 1))
+            floes.status[i].tag = Subzero.fuse
+            push!(floes.status[i].fuse_idx, j)
+        end
+        mass_before = sum(floes.mass)
+        frac_settings = FractureSettings(fractures_on = true, criteria = MohrsCone(),
+            Δt = 1)
+        max_id = Subzero.fracture_floes!(floes, 4, Xoshiro(1), frac_settings,
+            FloeSettings(), 10)
+        nfloes = length(floes)
+        @test floes.id[1:3] == [2, 3, 4]
+        @test [s.fuse_idx for s in floes.status[1:3]] == [[2], [1], []]
+        Subzero.fuse_floes!(floes, max_id, FloeSettings(), 10, Xoshiro(1))
+        @test floes.status[2].tag == Subzero.remove
+        @test floes.area[1] ≈ 4e6 + 2.25e6 - 1.5e6
+        @test sum(floes.mass) - floes.mass[2] ≈ mass_before
+        @test length(floes) == nfloes
     end
 end

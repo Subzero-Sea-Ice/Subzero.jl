@@ -267,5 +267,12 @@ function fracture_floes!(
             StructArrays.foreachfield(f -> deleteat!(f, frac_idx[i]), floes)
         end
     end
+    #= fuse_idx holds the indices of the floes to fuse with, so drop the removed floes'
+    indices and lower the others by the number of removed floes before them =#
+    removed = [frac_idx[i] for i in 1:nfloes2frac if !isempty(fracture_list[i])]
+    for status in floes.status
+        filter!(j -> j ∉ removed, status.fuse_idx)
+        status.fuse_idx .= [j - count(<(j), removed) for j in status.fuse_idx]
+    end
     return max_floe_id
 end
