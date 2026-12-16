@@ -945,4 +945,5 @@ end
             @test all_approx(port[in_use], ref; atol = 2eps(FT) * maximum(abs, ref), rtol = 10eps(FT))
         end
     end
+    @test gpu_floes.status[in_use] == Int32.(getfield.(model.floes.status, :tag))
 end
