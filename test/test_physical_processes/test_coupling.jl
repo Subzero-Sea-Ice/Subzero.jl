@@ -888,7 +888,7 @@ end
         cart_vals = zeros(FT, size(fwf.x_subfloe_points)..., 2)
         grid_idx = zeros(Int, size(fwf.x_subfloe_points)..., 2)
         for i in 1:fwf.n_floes
-            Subzero.one_way_coupling(fwf, i, dm.grid, dm.atmos, dm.ocean, dm.domain,
+            Subzero.one_way_coupling!(fwf, i, dm.grid, dm.atmos, dm.ocean, dm.domain,
                                 settings, consts, cart_vals, grid_idx)
         end
 

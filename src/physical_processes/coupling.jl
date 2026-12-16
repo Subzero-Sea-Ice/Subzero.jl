@@ -528,7 +528,7 @@ end
 
 
 
-function one_way_coupling(
+function one_way_coupling!(
     floes::FixedWidthFloes{FT},
     i, 
     grid, 
@@ -659,7 +659,7 @@ function calc_one_way_coupling!(
     cart_vals = similar(dev_floes.x_subfloe_points, nfloes, max_points, 2)
      grid_idx = similar(cart_vals, Int)
 
-    launch_per_floe!(one_way_coupling,
+    launch_per_floe!(one_way_coupling!,
         backend,
         dev_floes,
         grid,
