@@ -944,6 +944,6 @@ end
                             (gpu_floes.trqOA, model.floes.trqOA), (gpu_floes.hflx_factor, model.floes.hflx_factor))
             @test all_approx(port[in_use], ref; atol = 2eps(FT) * maximum(abs, ref), rtol = 10eps(FT))
         end
+        @test gpu_floes.status[in_use] == Int32.(getfield.(model.floes.status, :tag))
     end
-    @test gpu_floes.status[in_use] == Int32.(getfield.(model.floes.status, :tag))
 end
