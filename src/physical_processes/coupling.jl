@@ -501,7 +501,7 @@ function calc_subfloe_values!(
     # Translate/rotate monte carlo points to floe location/orientation
     α = floes.α[i]
     j = 0 # index in output array
-    for k in 1:floes.subfloe_points[i]  # index of monte carlo points
+    for k in 1:floes.n_subfloe_points[i]  # index of monte carlo points
         px = cos(α)*floes.x_subfloe_points[i,k] -
             sin(α)*floes.y_subfloe_points[i,k]  # at origin
         py = sin(α)*floes.x_subfloe_points[i,k] +
