@@ -656,8 +656,8 @@ function calc_one_way_coupling!(
 ) where {FT}
     nfloes = length(dev_floes.height)
     max_points = size(dev_floes.x_subfloe_points, 2)
-    cart_vals = adapt(backend, Array{FT,3}(undef, nfloes, max_points, 2))
-    grid_idx  = adapt(backend, Array{Int,3}(undef, nfloes, max_points, 2))  
+    cart_vals = similar(dev_floes.x_subfloe_points, nfloes, max_points, 2)
+     grid_idx = similar(cart_vals, Int)
 
     launch_per_floe!(one_way_coupling,
         backend,
