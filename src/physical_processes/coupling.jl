@@ -602,21 +602,6 @@ function one_way_coupling!(
             tot_τy += τy
             tot_τtrq += τtrq
             tot_hflx_factor += hflx_factor
-            # Save floe info onto the grid
-            if coupling_settings.two_way_coupling_on 
-                throw(ArgumentError("Two-way coupling is not yet implemented"))
-                floe_to_grid_info!(
-                    i,
-                    grid_idx[i, j, 1],
-                    grid_idx[i, j, 2],
-                    τx_ocn,
-                    τy_ocn,
-                    grid,
-                    domain.north,
-                    domain.east,
-                    ocean,
-                )
-            end
         end
         # Average forces on ice floe
         floes.fxOA[i] = tot_τx/npoints * floes.area[i]
