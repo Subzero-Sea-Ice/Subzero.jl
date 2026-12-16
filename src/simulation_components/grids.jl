@@ -1,4 +1,4 @@
-export AbstractRectilinearGrid, RegRectilinearGrid, DeviceRegRectilinearGrid
+export AbstractRectilinearGrid, RegRectilinearGrid
 
 # See CellFloes documentation below
 struct CellFloes{FT<:AbstractFloat}
