@@ -769,6 +769,9 @@ function timestep_coupling!(
     floe_settings,
     backend,
 )
+
+    coupling_settings.two_way_coupling_on && throw(ArgumentError("two-way coupling isn't available on the GPU branch yet"))
+    
     calc_one_way_coupling!(
         dev_floes,
         dev_model.grid,
@@ -780,7 +783,6 @@ function timestep_coupling!(
         backend,
     )
     if coupling_settings.two_way_coupling_on
-        throw(ArgumentError("Two-way coupling is not currently supported"))
         #TODO copy the dev_model into model to fix the current logic
         calc_two_way_coupling!(
             dev_model.floes,
