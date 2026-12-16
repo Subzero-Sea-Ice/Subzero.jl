@@ -96,7 +96,7 @@ struct FixedWidthFloes{
     moment::AT1
     rmax::AT1
     #Monte Carlo points
-    subfloe_points::IT1
+    n_subfloe_points::IT1
     x_subfloe_points::AT2
     y_subfloe_points::AT2
     # Velocity/orientation
