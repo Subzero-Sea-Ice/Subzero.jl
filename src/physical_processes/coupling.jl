@@ -139,8 +139,8 @@ the second.
 =#
 
 # Grid line k (any k) on an axis, as the interpolation uses it
-grid_line(l::GridLines, k, N, ::NonPeriodicBoundary) = l.lines[k]
-function grid_line(l::GridLines, k, N, ::PeriodicBoundary)
+@inline grid_line(l::GridLines, k, N, ::NonPeriodicBoundary) = l.lines[k]
+@inline function grid_line(l::GridLines, k, N, ::PeriodicBoundary)
     k < 1 && return l.below[k + N]
     k > N && return l.above[k - N]
     return l.lines[k]
@@ -150,7 +150,7 @@ field_index(k, N, ::NonPeriodicBoundary) = k
 field_index(k, N, ::PeriodicBoundary) = mod1(k, N)
 
 # Gridded: x is in the cell with grid_line(k) < x <= grid_line(k + 1)
-function axis_stencil(x, l::GridLines, x0, Δx, N, b)
+@inline function axis_stencil(x, l::GridLines, x0, Δx, N, b)
     k = floor(Int, (x - x0) / Δx) + 1  # a first guess, corrected by the loops
     while (b isa PeriodicBoundary || k > 1) && grid_line(l, k, N, b) >= x
         k -= 1
@@ -163,7 +163,7 @@ function axis_stencil(x, l::GridLines, x0, Δx, N, b)
 end
 
 # Scaled B-spline, on the window of lines m:M
-function axis_stencil(x, l::GridLines{FT}, m, M) where FT
+@inline function axis_stencil(x, l::GridLines{FT}, m, M) where FT
     n = M - m + 1
     s = (x - l.window_start[m]) / l.step + one(FT)
     s = clamp(s, one(FT), FT(n))
@@ -174,17 +174,17 @@ function axis_stencil(x, l::GridLines{FT}, m, M) where FT
 end
 
 # The stencils on both axes: B-splines if all boundaries are open, gridded otherwise
-axis_stencils(x, y, grid, win, ::NonPeriodicBoundary, ::NonPeriodicBoundary) =
+@inline axis_stencils(x, y, grid, win, ::NonPeriodicBoundary, ::NonPeriodicBoundary) =
     (axis_stencil(x, grid.xlines, win[1], win[2])...,
         axis_stencil(y, grid.ylines, win[3], win[4])...)
-axis_stencils(x, y, grid, win, east, north) =
+@inline axis_stencils(x, y, grid, win, east, north) =
     (axis_stencil(x, grid.xlines, grid.x0, grid.Δx, grid.Nx, east)...,
         axis_stencil(y, grid.ylines, grid.y0, grid.Δy, grid.Ny, north)...)
 
 #= The window of grid lines (mx, Mx, my, My) that the interpolation uses for floe i if all
 boundaries are open: the lines around the cells of its first `npoints` points in `grid_idx`,
 with Δd more lines on each side, plus one. =#
-function interp_window(grid_idx, i, npoints, grid, Δd)
+@inline function interp_window(grid_idx, i, npoints, grid, Δd)
     xmin, xmax = grid_idx[i, 1, 1], grid_idx[i, 1, 1]
     ymin, ymax = grid_idx[i, 1, 2], grid_idx[i, 1, 2]
     for j in 2:npoints
@@ -204,9 +204,10 @@ end
 # - fields = a tuple of matrices such as (atmos.u, atmos.v)
 # Returns: 
 # - a tuple of numbers, one per matrix, in the same order as fields.
-function interpolate_fields(x, y, grid, domain, win, fields::Tuple)
+@inline function interpolate_fields(x, y, grid, domain, win, fields::Tuple)
     i1, i2, tx, j1, j2, ty = axis_stencils(x, y, grid, win, domain.east, domain.north)
     return map(fields) do f
+        @inline
         tx * (ty * f[i2, j2] + (1 - ty) * f[i2, j1]) +
             (1 - tx) * (ty * f[i1, j2] + (1 - ty) * f[i1, j1])
     end
@@ -221,7 +222,7 @@ end
 # - constants for air density and ice-atmosphere drag coefficient
 # Returns:
 # - stress on the floe point on x and y
-function atmosphere_forcing(x, y, upoint, vpoint, atmos, grid, domain, win, c)
+@inline function atmosphere_forcing(x, y, upoint, vpoint, atmos, grid, domain, win, c)
     uatm, vatm = interpolate_fields(x, y, grid, domain, win, (atmos.u, atmos.v))
     Δu_AI = uatm - upoint
     Δv_AI = vatm - vpoint
@@ -243,7 +244,7 @@ end
 # - drag stress from the ocean along x and y
 # - the pressure gradient stress
 # - heat flux at the floe point
-function ocean_forcing(x, y, upoint, vpoint, ocean, ma_ratio, grid, domain, win, c)
+@inline function ocean_forcing(x, y, upoint, vpoint, ocean, ma_ratio, grid, domain, win, c)
     uocn, vocn, hflx_factor = interpolate_fields(x, y, grid, domain, win,
                                                  (ocean.u, ocean.v, ocean.hflx_factor))
     Δu_OI = uocn - upoint
@@ -490,7 +491,7 @@ records them in pre-allocated input arrays, cart_vals and grid_idx. Returns
 the index of the last element in cart_vals and grid_idx that corresponds to
 elements from given floe.
 =#
-function calc_subfloe_values!(
+@inline function calc_subfloe_values!(
     floes::FixedWidthFloes,
     i,
     grid,
