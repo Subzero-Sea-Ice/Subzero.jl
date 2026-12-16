@@ -53,7 +53,8 @@ struct DeviceDomain{FT<:AbstractFloat,
     west::WB
 end
 Adapt.@adapt_structure DeviceDomain
-
+# TODO: MovingBoundary is mutable (so not isbits) so kernels won't accept it until we've
+# converted it into immutable copy of its current position (i.e. a DeviceMovingBoundary).
 DeviceDomain(domain::Domain) = DeviceDomain(domain.north, domain.south, domain.east, domain.west)
 
 """
