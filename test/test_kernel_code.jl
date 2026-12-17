@@ -92,6 +92,22 @@ function _ghosts_run(FT, backend)
     end
 end
 
+# Launches the one-way coupling kernel. The type of the east and west boundaries, `ew`, selects
+# the interpolation: B-splines if it's open (north and south are open), gridded if it's periodic
+function _coupling_run(FT, backend, ew)
+    grid = RegRectilinearGrid(FT; x0 = 0.0, xf = 1e4, y0 = 0.0, yf = 1e4, Δx = 1e3, Δy = 1e3)
+    ocean = Ocean(FT; grid, u = 0.1, v = 0.0, temp = 0.0)
+    atmos = Atmos(FT; grid, u = 1.0, v = 0.0, temp = 0.0)
+    domain = Domain(; north = OpenBoundary(North, FT; grid), south = OpenBoundary(South, FT; grid),
+        east = ew(East, FT; grid), west = ew(West, FT; grid))
+    floes = Subzero.FixedWidthFloes(_make_timestep_test_floes(FT, FloeSettings(FT)))
+    dev_grid, dev_domain = Subzero.DeviceRegRectilinearGrid(grid), Subzero.DeviceDomain(domain)
+    dev_ocean, dev_atmos = Subzero.DeviceOcean(ocean), Subzero.DeviceAtmos(atmos)
+    settings, consts = CouplingSettings(), Subzero.Constants(FT)
+    return () -> Subzero.calc_one_way_coupling!(floes, dev_grid, dev_atmos, dev_ocean,
+        dev_domain, settings, consts, backend)
+end
+
 @testset "Kernels inline the functions that take the floes" begin
     backend = Subzero.KernelAbstractions.CPU()
     #= TODO: timestep_floe! doesn't inline calc_stress!, calc_strain!, limit_collision_force!,
@@ -103,12 +119,19 @@ end
     @testset "add_ghosts! and remove_ghosts! with $FT" for FT in (Float64, Float32)
         @test isempty(_not_inlined_calls(_ghosts_run(FT, backend)))
     end
+    @testset "calc_one_way_coupling! with $FT, EW=$ew" for FT in (Float64, Float32),
+            ew in (OpenBoundary, PeriodicBoundary)
+        @test isempty(_not_inlined_calls(_coupling_run(FT, backend, ew)))
+    end
 end
 
 @testset "Kernels with Float32 floes do no Float64 maths" begin
     backend = Subzero.KernelAbstractions.CPU()
     @test isempty(_float64_kernels(_timestep_run(Float32, backend)))
     @test isempty(_float64_kernels(_ghosts_run(Float32, backend)))
+    for ew in (OpenBoundary, PeriodicBoundary)
+        @test isempty(_float64_kernels(_coupling_run(Float32, backend, ew)))
+    end
     # the check finds Float64 maths: with Float64 floes, every kernel that computes has some
     @test "timestep_floe!" in _float64_kernels(_timestep_run(Float64, backend))
 end

@@ -156,23 +156,30 @@ function timestep_sim!(sim, tstep, start_tstep = 0)
         # Add new pieces to the end of floe list
         append!(sim.model.floes, pieces_buffer)
 
+
+        # Move and update floes based on collisions and ocean/atmosphere forcing
+        dev_floes = adapt(sim.backend, FixedWidthFloes(sim.model.floes))
+        #Moves grid, ocean, atmosphere, domain to the device
+        dev_model = adapt(sim.backend, DeviceModel(sim.model))
         # Physical processes without ghost floes
         # Effects of ocean and atmosphere on ice and visa versa
         if (
             sim.coupling_settings.coupling_on &&
             mod(tstep, sim.coupling_settings.Δt) == 0
         )
+            
             timestep_coupling!(
-                sim.model,
+                dev_floes,
+                dev_model,
                 sim.Δt,
                 sim.consts,
                 sim.coupling_settings,
-                sim.floe_settings,
+                sim.floe_settings, #needed only for the two-way coupling
+                sim.backend,
             )
         end
         
-        # Move and update floes based on collisions and ocean/atmosphere forcing
-        dev_floes = adapt(sim.backend, FixedWidthFloes(sim.model.floes))
+        
         timestep_floe_properties!(
             dev_floes,
             sim.Δt,
@@ -278,6 +285,7 @@ function run!(sim; logger = nothing, messages_per_tstep = 1, start_tstep = 0)
     try
         with_logger(logger) do
             startup_sim(sim)
+            
             tstep = start_tstep
             while tstep <= (start_tstep + sim.nΔt)
                 # Timestep the simulation forward

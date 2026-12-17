@@ -35,6 +35,28 @@ struct Domain{FT, NB, SB, EB, WB, TT}
     end
 end
 
+struct DeviceDomain{FT<:AbstractFloat,
+    NB<:AbstractBoundary{North, FT},
+    SB<:AbstractBoundary{South, FT},
+    EB<:AbstractBoundary{East, FT},
+    WB<:AbstractBoundary{West, FT},
+    #TODO to be implemented for collisions 
+    # StructArray{TopographyElement{FT}} where FT
+    #     struct TopographyElement{FT}<:AbstractDomainElement{FT}
+    #         poly::Polys{FT}
+    #             const Polys{T} = GI.Polygon -> specific GeometryOps type ...
+    #topography<:TopographyField{FT}
+    }
+    north::NB
+    south::SB
+    east::EB
+    west::WB
+end
+Adapt.@adapt_structure DeviceDomain
+# TODO: MovingBoundary is mutable (so not isbits) so kernels won't accept it until we've
+# converted it into immutable copy of its current position (i.e. a DeviceMovingBoundary).
+DeviceDomain(domain::Domain) = DeviceDomain(domain.north, domain.south, domain.east, domain.west)
+
 """
     Domain{FT, NB, SB, EB, WB, TT} 
 
