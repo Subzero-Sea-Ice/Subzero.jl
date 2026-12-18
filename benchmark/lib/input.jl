@@ -15,29 +15,36 @@ const SAVED_FIELDS = (
 const INPUT = Ref{Dict{String, Any}}()
 function input()
     isassigned(INPUT) && return INPUT[]
-    d = load(INFILE)
-    # Input files made before make_input.jl saved them have no grid spacing or subfloe
-    # points. The subfloe points of a SubGridPointsGenerator don't depend on the rng, so they
-    # can be made again from the polygons.
-    get!(d, "Δgrid", 2e3)
-    get!(d, "npoint_per_cell", 2)
-    if !haskey(d, "x_subfloe_points")
-        generator = SubGridPointsGenerator(Float64; Δg = d["Δgrid"] / d["npoint_per_cell"])
-        points = map(d["coords"], d["centroid"], d["area"]) do coords, centroid, area
-            poly = make_polygon([[collect(c) for c in coords]])
-            x, y, _ = Subzero.generate_subfloe_points(generator, poly, centroid, area, Subzero.Status(), Xoshiro(1))
-            (x, y)
-        end
-        d["x_subfloe_points"] = first.(points)
-        d["y_subfloe_points"] = last.(points)
-    end
-    INPUT[] = d
+    INPUT[] = load(INFILE)
 end
 
 nsaved() = length(input()["coords"])
-# The first 12 hex digits of the SHA-256 of the input file. Results of different machines are
-# only comparable with the same input: a new input has a different Voronoi floe field.
-input_checksum() = bytes2hex(open(sha256, INFILE))[1:12]
+# The first 12 hex digits of a SHA-256 of the input's contents: the names, types, sizes and
+# values of its fields. Results of different machines are only comparable with the same
+# input: a new input has a different Voronoi floe field. Not of the file, because its header
+# has the Julia version that wrote it (e.g. 1.13.2), which doesn't change the contents.
+const INPUT_CHECKSUM = Ref{String}()
+function input_checksum()
+    isassigned(INPUT_CHECKSUM) && return INPUT_CHECKSUM[]
+    ctx = SHA.SHA2_256_CTX()
+    d = input()
+    for k in sort(collect(keys(d)))
+        hash_value!(ctx, k)
+        hash_value!(ctx, d[k])
+    end
+    INPUT_CHECKSUM[] = bytes2hex(SHA.digest!(ctx))[1:12]
+end
+hash_value!(ctx, x::AbstractString) = (hash_value!(ctx, ncodeunits(x)); SHA.update!(ctx, codeunits(x)))
+hash_value!(ctx, x::Union{Int64, Float64}) = SHA.update!(ctx, reinterpret(UInt8, [x]))
+function hash_value!(ctx, x::AbstractArray)
+    hash_value!(ctx, string(eltype(x)))
+    foreach(s -> hash_value!(ctx, s), size(x))
+    if eltype(x) <: Union{Int64, Float64}  # the same bytes as one by one, but faster
+        SHA.update!(ctx, reinterpret(UInt8, vec(collect(x))))
+    else
+        foreach(e -> hash_value!(ctx, e), x)
+    end
+end
 # Number of copies of the saved floe field, next to each other in x, that n floes need
 ntiles(n) = cld(n, nsaved())
 

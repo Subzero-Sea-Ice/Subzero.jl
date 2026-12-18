@@ -6,6 +6,6 @@ The first part of `fracture_floes!`: which floes fracture. It updates the criter
 every floe whether its stress is outside the yield curve. It doesn't change the floes, so
 there's no setup.
 
-Correctness check: which of 100,000 floes fracture. Few floes fracture in this input (about
-1 in 2,000), so the check uses more floes than other steps. The time of the check doesn't
-depend on how many floes fracture.
+Correctness check: which of 100,000 floes fracture. Few floes fracture in this input, so the
+check uses more floes than other steps. The time of the check doesn't depend on how many
+floes fracture.

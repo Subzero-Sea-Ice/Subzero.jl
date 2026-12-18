@@ -9,14 +9,13 @@ Every sample starts from a `deepcopy` of the floes with ghosts (not timed).
 Correctness check: the collision forces, torques and interactions of 1,000 floes, with a
 relative tolerance of 1e-6. The result depends on the number of threads: a floe and its
 ghost can both collide with the same floe, and the threaded loop keeps the pair that gets
-the lock first. With 1 thread, the current CPU result differed from the 12-thread baseline
-by 4e-7 (relative).
+the lock first, so results can differ by about 1e-7 (relative).
 
 The baseline is extrapolated for more than 100,000 floes, because of the O(n²) pair search.
 
 ## Observations
 
-From the runs of 2026-10-15 (100,000 floes, P-cores): the time varies a lot between samples
-with 12 threads, e.g. a median of 8.7 s and a minimum of 7.0 s, and a median of 12.0 s with a
-minimum of 7.5 s in an earlier run. Every floe takes the lock of a shared `Dict` for every
-pair that is close. 12 threads are only about 4× faster than 1 thread (37 s).
+Snellius, 2026-12-09: the baseline takes 53 s with 1 thread and 6.3 s with 18 (8.4×). Every
+floe takes the lock of a shared `Dict` for every pair that is close. On the laptop the time
+varied a lot between samples with 12 threads (median 8.7 s, minimum 7.0 s); on Snellius it
+varies by a few percent.

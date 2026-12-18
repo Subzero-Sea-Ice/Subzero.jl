@@ -1,8 +1,7 @@
 #=
 Small version of the shear flow example: periodic boundaries (so ghost floes), collisions,
 and coupling with a shear ocean current. Returns a function that creates the simulation for
-a given backend. The floe field is generated once, because the Voronoi tesselation is not
-reproducible with a fixed rng.
+a given backend. The floe field is generated once and copied for each simulation.
 =#
 function _shear_flow_simulation_factory(; FT = Float64)
     grid = RegRectilinearGrid(; x0 = 0.0, xf = 2e4, y0 = 0.0, yf = 2e4, Δx = 2e3, Δy = 2e3)
