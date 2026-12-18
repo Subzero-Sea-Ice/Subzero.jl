@@ -58,11 +58,24 @@ end
     
 Calculate the force direction (`force_dir`) given more than two points of intersection
 within the region between two polygons (the first of which is `poly`).
+
+The direction is the sum of the normals of the region's edges that lie on `poly`, each
+pointing into the region. An edge lies on `poly` if its midpoint is within a tolerance of
+`poly` that grows with the size of the coordinates, as their rounding errors do. If the
+normals cancel out (e.g. for a narrow floe lying across a wider one), i.e. their sum is no
+larger than their rounding errors, the force has no direction and `force_dir` is left as it
+is.
 =#
 function _many_intersect_normal_force!(::Type{T}, force_dir, region, poly, force_factor) where T
     x1, y1 = zero(T), zero(T)
     Δl, n_pts = zero(T), 0
     Fn_tot = (zero(T), zero(T))
+    #= Will hold the size of the coordinates (largest |x| or |y| of the midpoints of the
+    edges on `poly`), which sets the size of their rounding errors =#
+    scale = zero(T)
+    #= The normal (-Δy, Δx) of an edge points to its left, which is into the region if the
+    region's ring runs anticlockwise, else out of it =#
+    f_sign = _ring_orientation(T, region)
     # Loop over each edge within the overlap region
     for (i, p) in enumerate(GI.getpoint(GI.getexterior(region)))
         x2, y2 = T(GI.x(p)), T(GI.y(p))
@@ -71,35 +84,57 @@ function _many_intersect_normal_force!(::Type{T}, force_dir, region, poly, force
             continue
         end
         # Find the edge midpoint and calculate distance to first polygon
-        xmid, ymid = 0.5 * (x2 + x1), 0.5 * (y2 + y1)
+        xmid, ymid = T(0.5) * (x2 + x1), T(0.5) * (y2 + y1)
         dist = abs(dist_to_poly((xmid, ymid), poly, T))
-        if dist < 1e-8  # Only consider region edge points on first polygon
+        # Only consider region edges on the first polygon
+        if dist < max(T(1e-8), 10 * eps(T) * max(abs(xmid), abs(ymid)))
             Δx, Δy = x2 - x1, y2 - y1
             mag = sqrt(Δx^2 + Δy^2)
-            #= If force would push edge points closer to second polygon (past and out of the
-            overlap region), switch the force direction =#
-            xt = xmid + (-Δy / 100mag)
-            yt = ymid + (Δx / 100mag)
-            in_region = coveredby_poly((xt, yt), region) 
-            f_sign = in_region ? 1 : -1
             # Calculate force from given edge and incorporate it into the total forces
             Fn = (f_sign * force_factor) .* (-Δy, Δx)
             Δl += mag
             n_pts += 1
             Fn_tot = Fn_tot .+ Fn
+            scale = max(scale, abs(xmid), abs(ymid))
         end
         x1, y1 = x2, y2
     end
     # Take the average of the summed values
     if 0 < n_pts < (GI.npoint(region) - 1)
         Δl /= n_pts
-        if Δl > 0.1  # If overlap is large enough to consider, set new force direction
-            norm_Fn = sqrt(GI.x(Fn_tot)^2 + GI.y(Fn_tot)^2)
+        norm_Fn = sqrt(GI.x(Fn_tot)^2 + GI.y(Fn_tot)^2)
+        # The normals' rounding errors grow with the coordinates, as the edges' do
+        Fn_err = 10 * n_pts * eps(T) * scale * abs(force_factor)
+        # If overlap is large enough and has a direction, set new force direction
+        if Δl > 0.1 && norm_Fn > Fn_err
             force_dir[1] = GI.x(Fn_tot) / norm_Fn
             force_dir[2] = GI.y(Fn_tot) / norm_Fn
         end
     end
     return Δl
+end
+
+#=
+    _ring_orientation(::Type{T}, region)
+
+Return 1 if the exterior ring of `region` runs anticlockwise and -1 if it runs clockwise.
+
+The direction is the sign of the ring's area from the shoelace formula, which is positive
+for an anticlockwise ring. The area is computed in type `T` with the coordinates taken
+relative to the ring's first point, so that its sign stays accurate far from the origin.
+=#
+function _ring_orientation(::Type{T}, region) where T
+    ring = GI.getexterior(region)
+    p0 = GI.getpoint(ring, 1)
+    x0, y0 = T(GI.x(p0)), T(GI.y(p0))
+    twice_area = zero(T)  # twice the signed area
+    x1, y1 = zero(T), zero(T)
+    for (i, p) in enumerate(GI.getpoint(ring))
+        x2, y2 = T(GI.x(p)) - x0, T(GI.y(p)) - y0
+        i > 1 && (twice_area += x1 * y2 - y1 * x2)
+        x1, y1 = x2, y2
+    end
+    return twice_area > 0 ? 1 : -1
 end
 
 """
@@ -156,15 +191,16 @@ function calc_elastic_forces(p1, p2, regions, region_areas, force_factor::FT) wh
     return force, fpoint, overlap, Δl_lst
 end
 
-# Get velocity of a point, assumed to be on given floe. Includes the rotational velocity
-# broken down into x- and y-directions.
+#= Get velocity of a point, assumed to be on given floe. Includes the rotational velocity
+broken down into x- and y-directions. The floe rotates anticlockwise at ξ about its centroid
+so a point at (dx, dy) from the centroid moves at ξ⋅(-dy, dx), perpendicular to (dx, dy). =#
 function _get_velocity(
     floe::FloeType{FT},
     x::FT,
     y::FT,
 ) where {FT}
-    u = floe.u + floe.ξ * (x - floe.centroid[1])
-    v = floe.v + floe.ξ * (y - floe.centroid[2])
+    u = floe.u - floe.ξ * (y - floe.centroid[2])
+    v = floe.v + floe.ξ * (x - floe.centroid[1])
     return u, v
 end
 
@@ -504,6 +540,9 @@ end
 If the floe interacts with the domain, update the floe accordingly. Dispatches
 on different boundary types and topography elements within the domain.
 
+A ghost floe interacts only with the topography elements, not with the boundaries:
+its parent's interactions with the boundaries already include those of the ghost.
+
 ## _Positional arguments_
 - `floe::Floe`: floe interacting with element
 - $DOMAIN_DEF
@@ -524,46 +563,51 @@ function floe_domain_interaction!(
     sbound = domain.south
     ebound = domain.east
     wbound = domain.west
-
-    if centroid[2] + rmax > nbound.val
-        floe_domain_element_interaction!(
-            floe,
-            nbound,
-            -1,  # north wall index
-            consts,
-            Δt,
-            max_overlap,
-        )
-    end
-    if centroid[2] - rmax < sbound.val
-        floe_domain_element_interaction!(
-            floe,
-            sbound,
-            -2,  # south wall index
-            consts,
-            Δt,
-            max_overlap,
-        )
-    end
-    if centroid[1] + rmax > ebound.val
-        floe_domain_element_interaction!(
-            floe,
-            ebound,
-            -3,  # east wall index
-            consts,
-            Δt,
-            max_overlap,
-        )
-    end
-    if centroid[1] - rmax < wbound.val
-        floe_domain_element_interaction!(
-            floe,
-            wbound,
-            -4,  # west wall index
-            consts,
-            Δt,
-            max_overlap,
-        )
+    #= Only floes that aren't ghosts interact with the boundaries. A ghost exists only
+    through a periodic boundary, and the other boundaries' polygons reach past the domain's
+    corners, so both the ghost and its parent overlap them by the same area. This would
+    cause the parent floe to experience twice the force it should. =#
+    if floe.ghost_id == 0
+        if centroid[2] + rmax > nbound.val
+            floe_domain_element_interaction!(
+                floe,
+                nbound,
+                -1,  # north wall index
+                consts,
+                Δt,
+                max_overlap,
+            )
+        end
+        if centroid[2] - rmax < sbound.val
+            floe_domain_element_interaction!(
+                floe,
+                sbound,
+                -2,  # south wall index
+                consts,
+                Δt,
+                max_overlap,
+            )
+        end
+        if centroid[1] + rmax > ebound.val
+            floe_domain_element_interaction!(
+                floe,
+                ebound,
+                -3,  # east wall index
+                consts,
+                Δt,
+                max_overlap,
+            )
+        end
+        if centroid[1] - rmax < wbound.val
+            floe_domain_element_interaction!(
+                floe,
+                wbound,
+                -4,  # west wall index
+                consts,
+                Δt,
+                max_overlap,
+            )
+        end
     end
 
     for (i, topo_element) in enumerate(domain.topography)
@@ -715,6 +759,8 @@ function timestep_collisions!(
             end
         end
     end
+    # The ghosts are removed before floes are fused or removed, so their marks go to parents
+    _pass_ghost_marks_to_parents!(floes, n_init_floes)
     # Calculate total on parents by summing interactions on parent and children
     for i in 1:n_init_floes
         if !isempty(floes.ghosts[i])
@@ -748,6 +794,37 @@ function timestep_collisions!(
         floes.collision_trq[i] += sum(
             @view floes.interactions[i][1:floes.num_inters[i], torque]
         )
+    end
+    return
+end
+
+#=
+Pass the fuse and remove marks of the ghost floes (the floes after the first
+`n_init_floes`) to their parents. `timestep_sim!` deletes the ghosts before
+`fuse_floes!` and `remove_floes!` read the marks. Without this, the ghosts' marks would be
+lost, and a `fuse_idx` holding a ghost's index would point past the end of `floes`.
+Afterwards, every `fuse_idx` of a parent holds only parents. A remove mark wins over a
+fuse mark.
+=#
+function _pass_ghost_marks_to_parents!(floes, n_init_floes)
+    # The index of each floe's parent: the floe itself, unless it is a ghost
+    parent = collect(eachindex(floes))
+    for i in 1:n_init_floes, g in floes.ghosts[i]
+        parent[g] = i
+    end
+    for g in (n_init_floes + 1):length(floes)
+        ghost_status, parent_status = floes.status[g], floes.status[parent[g]]
+        if ghost_status.tag == remove
+            parent_status.tag = remove
+        elseif ghost_status.tag == fuse
+            if parent_status.tag != remove
+                parent_status.tag = fuse
+            end
+            append!(parent_status.fuse_idx, ghost_status.fuse_idx)
+        end
+    end
+    for i in 1:n_init_floes
+        floes.status[i].fuse_idx .= parent[floes.status[i].fuse_idx]
     end
     return
 end
