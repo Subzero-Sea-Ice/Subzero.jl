@@ -192,36 +192,57 @@ end
 Fuse all floes marked for fusion by combining them into one floe and adjusting shapes/mass/etc as needed.
 "Fused" floe marked for removal.
 
+Two floes marked to fuse through a ghost floe lie on opposite sides of a periodic
+boundary of the `domain`. The smaller one is then moved through the boundary, next to the
+larger one, to fuse with it.
+
 ## _Positional arguments_
 - $FLOES_DEF
 - `max_floe_id::Int`: maximum floe id in simulation
 - $FLOE_SETTINGS_DEF
 - $ΔT_DEF
 - `rng::RandomNumberGenerator`:: random number generator
+- `domain::Union{Domain, Nothing}`: the simulation's domain (default `nothing`: floes aren't
+  moved through periodic boundaries)
 """
 function fuse_floes!(
-    floes,
+    floes::StructArray{<:Floe{FT}},
     max_floe_id,
     floe_settings,
     Δt,
     rng,
-)
+    domain = nothing,
+) where FT
     prefuse_max_floe_id = max_floe_id
     for i in eachindex(floes)
         if floes.status[i].tag == fuse
             for j in floes.status[i].fuse_idx
-                # not already fused with another floe or marked for removal
-                if floes.status[j].tag != remove
+                #= Skip if either floe is marked for removal, e.g. because it has already
+                been fused into another floe: floe i can have been fused into an earlier j
+                of its fuse_idx =#
+                if floes.status[i].tag != remove && floes.status[j].tag != remove
                     keep_idx, remove_idx = floes.area[i] < floes.area[j] ?
                         (j, i) : (i, j)
+                    #= Floes that fuse through a ghost lie on opposite sides of a periodic
+                    boundary: the floe to remove is then copied and moved next to the
+                    floe to keep, and the copy fuses =#
+                    remove_floe = get_floe(floes, remove_idx)
+                    Δx, Δy = _periodic_shift(domain, floes.centroid[keep_idx],
+                        floes.centroid[remove_idx])
+                    if Δx != 0 || Δy != 0
+                        remove_floe = deepcopy_floe(remove_floe)
+                        _translate_floe!(FT, remove_floe, Δx, Δy)
+                    end
                     fuse_two_floes!(
                         get_floe(floes, keep_idx),
-                        get_floe(floes, remove_idx),
+                        remove_floe,
                         Δt,
                         floe_settings,
                         prefuse_max_floe_id,
                         rng,
                     )
+                    # a copy's removal mark from the fuse goes to the copied floe
+                    floes.status[remove_idx].tag = remove_floe.status.tag
                     max_floe_id += 1
                     floes.id[keep_idx] = max_floe_id
                 end
@@ -230,6 +251,27 @@ function fuse_floes!(
     end
     return max_floe_id
 end
+
+#=
+The shift (Δx, Δy) that moves a floe with centroid `from` through the periodic boundaries of
+the `domain` to the place closest to the centroid `to`. In each periodic direction, it is
+the difference of the centroids, rounded to a multiple of the domain's length L. Centroids
+lie inside the domain, so the shift is -L, 0 or L: floes that touched through a ghost are
+about L apart and are moved next to each other, while neighbouring floes are less than L/2
+apart and are not moved. It is 0 in directions without periodic boundaries, and if there
+is no `domain`. This assumes floes much smaller than the domain: for a floe wider than about
+3/4 of the domain, the closest place may not be where the two floes touch.
+=#
+_periodic_shift(::Nothing, to, from) = (zero(eltype(to)), zero(eltype(to)))
+_periodic_shift(domain::Domain, to, from) = (
+    _periodic_shift(domain.east, domain.west, to[1] - from[1]),
+    _periodic_shift(domain.north, domain.south, to[2] - from[2]),
+)
+function _periodic_shift(max_bound::PeriodicBoundary, min_bound::PeriodicBoundary, d)
+    L = max_bound.val - min_bound.val
+    return L * round(d / L)
+end
+_periodic_shift(max_bound, min_bound, d) = zero(d)
 
 """
     remove_floes!(...)
@@ -325,6 +367,7 @@ function simplify_floes!(
         floe_settings,
         Δt,
         rng,
+        model.domain,
     )
 
     # Remove floes marked for removal and dissolving
