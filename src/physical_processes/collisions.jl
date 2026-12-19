@@ -1256,8 +1256,8 @@ unusual pair doesn't make every row larger. They are passed to the kernel as a l
 indices; the first pass uses the list `1:max_pairs`, so that both are the same kernel, which
 is slow to compile.
 
-A pair whose overlap can't be computed (`GOG.CLIP_FAILED`, see `GOG.intersection!` and
-`calc_normal_force`) is where the CPU code throws an error, so this throws an error too.
+A pair whose overlap can't be computed (`GOG.CLIP_FAILED`: the clipping failed, see
+`GOG.intersection!`) is where the CPU code throws an error, so this throws an error too.
 =#
 
 #=
@@ -1391,8 +1391,7 @@ Returns the results and the workspace that holds them. The results are a NamedTu
 returned with larger arrays if the pairs need more room, and should be passed to the next
 call. This waits for the kernels to finish, because it checks the results on the host.
 
-Throws an error if the overlap of a pair can't be computed: if the clipping fails, or the
-normal force has no direction (see `_many_intersect_normal_force`).
+Throws an error if the overlap of a pair can't be computed, because the clipping fails.
 
 ## _Positional arguments_
 - `floes::FixedWidthFloes`: the floes, on `backend`
@@ -1545,8 +1544,7 @@ end
 function _throw_failed(ws, pairs, npairs)
     failed = _pairs_with(ws, pairs, npairs, GOG.CLIP_FAILED)
     throw(ErrorException("The overlap of $(length(failed)) pairs of floes (i, j) can't be \
-        computed: the clipping failed, or the normal force has no direction, e.g. \
-        $(first(failed, 5))"))
+        computed: the clipping failed, e.g. $(first(failed, 5))"))
 end
 
 """

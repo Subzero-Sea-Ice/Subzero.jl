@@ -309,23 +309,20 @@ collide, in a kernel (`floe_floe_interactions!`).
     end
 
     #= The floes for `floe_floe_interactions!`, with the pairs that may collide: the floes above
-    with real shapes (with ids, which the CPU's choice of pairs uses; without the 20 synthetic
-    polygons, for which the overlap of 3 pairs can't be computed, see "Pairs that can't be
-    computed" below), and the ghost test floes with long floes
+    (with ids, which the CPU's choice of pairs uses), and the ghost test floes with long floes
     (`_collision_pair_test_floes`), many of which overlap, with their ghosts in a domain that
-    is periodic in both directions. Without the last two of those floes, the long floe across
-    the north boundary and its small floe: it crosses the long floe across the east boundary,
-    and the normals of their overlap cancel out, so its force has no direction and
-    `floe_floe_interactions!` throws an error (tested separately below). =#
+    is periodic in both directions. Among the latter, the long floe across the north boundary
+    crosses the long floe across the east boundary, and the normals of their overlap cancel
+    out, so its force has no direction and is zero (see "No force direction" above). =#
     function _interaction_test_cases(::Type{FT}) where FT
         grid = RegRectilinearGrid(FT; x0 = 0.0, xf = 1e4, y0 = 0.0, yf = 1e4, Δx = 1e3,
             Δy = 1e3)
         domain = Domain(; north = PeriodicBoundary(North, FT; grid),
             south = PeriodicBoundary(South, FT; grid), east = PeriodicBoundary(East, FT; grid),
             west = PeriodicBoundary(West, FT; grid))
-        overlapping = _collision_test_floes(FT)[1:(end - 20)]
+        overlapping = _collision_test_floes(FT)
         overlapping.id .= eachindex(overlapping)
-        ghosted = _collision_pair_test_floes(FT)[1:(end - 2)]
+        ghosted = _collision_pair_test_floes(FT)
         Subzero.add_ghosts!(ghosted, domain)
         return [floes => first(_cpu_collision_pairs(floes)) for floes in (overlapping, ghosted)]
     end
@@ -457,6 +454,11 @@ collide, in a kernel (`floe_floe_interactions!`).
         @test ws.host_n_forces[1:length(n)] == n
         @test Subzero._retry_ids!(ws, length(n)) == 2
         @test Array(ws.retry_ids)[1:2] == [2, 4]
+        #= a pair whose overlap can't be computed, because the clipping failed: the error names
+        it. No test floes make the clipping fail, so its result is written here. =#
+        failed_pairs = Subzero.adapt(backend, Int32[1 2; 1 3; 2 3; 2 4; 3 4])
+        @test_throws "The overlap of 1 pairs of floes (i, j) can't be computed: the clipping \
+            failed, e.g. [(3, 4)]" Subzero._throw_failed(ws, failed_pairs, length(n))
         # the pairs: the matrix of a view of its first rows as it is, other arrays copied
         m = Subzero.adapt(backend, Int32[1 2; 3 4; 5 6])
         @test Subzero._pair_matrix(view(m, 1:2, :)) === m
@@ -530,28 +532,8 @@ collide, in a kernel (`floe_floe_interactions!`).
                 previous = workspace
             end
         end
-        #= Pairs that can't be computed: the floes above with the synthetic polygons, among
-        which are 3 such pairs, as on the CPU (see the test against floe_floe_interaction!).
-        The error lists them. =#
-        floes = _collision_test_floes(FT)
-        fwf = Subzero.FixedWidthFloes(floes)
-        dev = Subzero.adapt(backend, fwf)
-        pairs, _ = Subzero.find_collision_pairs!(dev, backend)
-        host_pairs = Subzero.adapt(Array, pairs)
-        ref_n = first(_host_interactions(fwf, host_pairs, consts, max_overlap))
-        failed = [(Int(host_pairs[p, 1]), Int(host_pairs[p, 2])) for p in eachindex(ref_n)
-            if ref_n[p] == GOG.CLIP_FAILED]
-        @test length(failed) == 3
-        err = try
-            Subzero.floe_floe_interactions!(dev, pairs, consts, Δt, max_overlap, backend)
-            nothing
-        catch e
-            e
-        end
-        @test err isa ErrorException && occursin("of 3 pairs", err.msg) &&
-            occursin(string(failed), err.msg)
-        #= A pair whose overlap can't be computed: a narrow floe across a wider one (see "No
-        force direction" above) =#
+        #= A narrow floe across a wider one, whose force has no direction: a force of zero (see
+        "No force direction" above). With `max_overlap = 1`, the floes don't fuse. =#
         square = [(0.0, 0.0), (1000.0, 0.0), (1000.0, 1000.0), (0.0, 1000.0)]
         bar = [(-200.0, 400.0), (1200.0, 400.0), (1200.0, 600.0), (-200.0, 600.0)]
         fs = FloeSettings(FT; min_floe_area = 0)
@@ -560,8 +542,10 @@ collide, in a kernel (`floe_floe_interactions!`).
         dev = Subzero.adapt(backend, Subzero.FixedWidthFloes(floes))
         pairs, _ = Subzero.find_collision_pairs!(dev, backend)
         @test size(pairs, 1) == 1
-        @test_throws ErrorException Subzero.floe_floe_interactions!(dev, pairs, consts, Δt,
-            FT(1), backend)
+        results, _ = Subzero.floe_floe_interactions!(dev, pairs, consts, Δt, FT(1), backend)
+        @test collect(Subzero.adapt(Array, results.n_forces)) == [1]
+        @test collect(Subzero.adapt(Array, results.fuse)) == [false]
+        @test all(iszero, Subzero.adapt(Array, results.forces.force)[1, 1, :])
         # No pairs
         results, ws = Subzero.floe_floe_interactions!(dev, view(pairs, 1:0, :), consts, Δt,
             max_overlap, backend)
