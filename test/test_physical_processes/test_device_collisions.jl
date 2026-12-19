@@ -143,12 +143,9 @@ points, and some steps of the clipping, in Float64.
     #= With Float32 floes, the device functions are compared with their Float64 results,
     which are the CPU functions' (see above). The CPU functions aren't a good reference for
     Float32 floes: they clip them partly in Float64 and return the overlap regions with
-    Float64 points, so that, for example, `_many_intersect_normal_force!` finds none of a
-    region's edges, while the device functions find most of them. In regions with two
-    intersection points, the forces agree to about 1e-3; overlap areas of a few thousand m²
-    lose precision in Float32 at these coordinates (up to about 65 km). In regions with more
-    intersection points they don't agree, because `_many_intersect_normal_force` misses edges
-    in Float32 (see its TODO). =#
+    Float64 points. In regions with two intersection points, the forces agree to about 1e-3;
+    overlap areas of a few thousand m² lose precision in Float32 at these coordinates (up to
+    about 65 km). In regions with more intersection points, they agree to within 1%. =#
     @testset "Pairs of floes with Float32" begin
         function _device_pairs(::Type{FT}) where FT
             floes = _collision_test_floes(FT)
@@ -182,7 +179,7 @@ points, and some steps of the clipping, in Float64.
         @test length(Δ_two) > 100
         @test count(<=(0.01), Δ_two) >= 0.95 * length(Δ_two)
         @test length(Δ_many) > 10
-        @test_broken all(<=(0.01), Δ_many)
+        @test all(<=(0.01), Δ_many)
     end
 
     # The direction of the force from a region's edges, for regions with other than two
@@ -209,10 +206,30 @@ points, and some steps of the clipping, in Float64.
         @test n_tested > 10
     end
 
+    # The orientation of the regions' rings, and of the reversed rings, as on the host
+    @testset "Ring orientation" begin
+        FT = Float64
+        floes = _collision_test_floes(FT)
+        n_tested, different, signs = 0, Tuple{Int, Int}[], Set{Int}()
+        for (i, j) in _test_pairs(length(floes)), (region, _) in _regions_and_points(floes, i, j)
+            ring = [(GI.x(p), GI.y(p)) for p in GI.getpoint(GI.getexterior(region))][1:end-1]
+            for r in (ring, reverse(ring))
+                host = GI.Polygon([GI.LinearRing([r; [r[1]]])])
+                _, (dev_region,) = _array_polys([r])
+                o = Subzero._ring_orientation(FT, host)
+                Subzero._ring_orientation(FT, dev_region) == o || push!(different, (i, j))
+                push!(signs, o)
+            end
+            n_tested += 1
+        end
+        @test isempty(different)
+        @test n_tested > 10
+        @test signs == Set([1, -1])
+    end
+
     #= A narrow floe across a wider one: the edges of the overlap region on the first floe are
-    on opposite sides, so their normals cancel out and the force has no direction (NaN). The
-    CPU functions then throw an error in the clipping; the device functions return
-    `GOG.CLIP_FAILED`. With `max_overlap = 1`, the floes don't fuse. =#
+    on opposite sides, so their normals cancel out and the force has no direction. The region
+    then gets a force of zero. With `max_overlap = 1`, the floes don't fuse. =#
     @testset "No force direction with $FT" for FT in (Float64, Float32)
         square = [(0.0, 0.0), (1000.0, 0.0), (1000.0, 1000.0), (0.0, 1000.0)]
         bar = [(-200.0, 400.0), (1200.0, 400.0), (1200.0, 600.0), (-200.0, 600.0)]
@@ -222,8 +239,13 @@ points, and some steps of the clipping, in Float64.
         fwf = Subzero.FixedWidthFloes(floes)
         ws, out = _buffers(fwf, 1)
         consts = Constants{FT}()
-        @test _pair_run(out, ws, fwf, 1, 1, 2, consts, FT(1)) == (GOG.CLIP_FAILED, false)
-        @test_throws InexactError _cpu_pair_forces(floes, 1, 2, consts, FT(1))
+        n, fuse = _pair_run(out, ws, fwf, 1, 1, 2, consts, FT(1))
+        @test (n, fuse) == (1, false)
+        @test all(iszero, out.force[1, 1:n, :])
+        cpu_fuse, cpu_rows... = _cpu_pair_forces(floes, 1, 2, consts, FT(1))
+        @test !cpu_fuse && size(cpu_rows[1], 1) == 1 && all(iszero, cpu_rows[1])
+        # bit for bit with Float64 floes
+        FT == Float64 && @test isequal(_device_rows(out, 1, n), cpu_rows)
     end
 
     # Buffers that are too small are reported, not overrun
