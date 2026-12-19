@@ -535,17 +535,13 @@ The direction of the normal force on the overlap region `region` of `poly` and a
 polygon, for a region with other than two intersection points: the sum of the normals of the
 region's edges that are on `poly`, each pointing into the region and as long as its edge,
 normalised. Returns the mean length of those edges, Δl, and the direction, which is (0, 0)
-unless Δl > 0.1.
+unless Δl > 0.1 and the normals don't cancel out.
 
-TODO: this has three problems, to be fixed:
-- The edges on `poly` are those whose midpoints are less than 1e-8 from it. That tolerance is
-  absolute, but the rounding errors of the distance grow with the coordinates: with Float32
-  floes no edge passes, so the force is zero, and with Float64 floes edges start to be missed
-  from coordinates of about 3e7 m.
-- Which way an edge's normal points is decided at a point 1 cm from the edge, which is lost
-  to rounding with Float32 coordinates from about 1e5 m.
-- If the normals cancel out, e.g. for a narrow floe across a wider one, the direction is NaN
-  (0 / 0). `calc_normal_force` then returns `GOG.CLIP_FAILED`.
+As in `_many_intersect_normal_force!`, an edge is on `poly` if its midpoint is within a
+tolerance of `poly` that grows with the size of the coordinates, as their rounding errors do.
+The normals point into the region if its ring runs anticlockwise (`_ring_orientation`). If
+their sum is no larger than their rounding errors (e.g. for a narrow floe lying across a wider
+one), the force has no direction.
 
 It's `@noinline` because of what looks like a compiler bug on AMD GPUs (see
 `GOG.intersection!`): in a kernel where some threads of a workgroup took this path and others
@@ -559,6 +555,12 @@ didn't, it threw a GPU kernel exception (an `InexactError`) unless both function
     x1, y1 = zero(T), zero(T)
     Δl, n_pts = zero(T), 0
     Fn_tot = (zero(T), zero(T))
+    #= The size of the coordinates (largest |x| or |y| of the midpoints of the edges on
+    `poly`), which sets the size of their rounding errors =#
+    scale = zero(T)
+    #= The normal (-Δy, Δx) of an edge points to its left, which is into the region if the
+    region's ring runs anticlockwise, else out of it =#
+    f_sign = _ring_orientation(T, region)
     # Loop over each edge of the overlap region
     for i in 1:GOG.npoint(region)
         x2, y2 = GOG.getpoint(region, i)
@@ -569,31 +571,49 @@ didn't, it threw a GPU kernel exception (an `InexactError`) unless both function
         # The edge's midpoint and its distance to `poly`
         xmid, ymid = T(0.5) * (x2 + x1), T(0.5) * (y2 + y1)
         dist = abs(dist_to_poly((xmid, ymid), poly, T))
-        if dist < T(1e-8)  # only the region's edges on `poly`
+        # only the region's edges on `poly`
+        if dist < max(T(1e-8), 10 * eps(T) * max(abs(xmid), abs(ymid)))
             Δx, Δy = x2 - x1, y2 - y1
             mag = sqrt(Δx^2 + Δy^2)
-            # Reverse the normal if it points out of the region
-            xt = xmid + (-Δy / 100mag)
-            yt = ymid + (Δx / 100mag)
-            in_region = coveredby_poly((xt, yt), region)
-            f_sign = in_region ? 1 : -1
             s = f_sign * force_factor
             Fn = (s * -Δy, s * Δx)
             Δl += mag
             n_pts += 1
             Fn_tot = Fn_tot .+ Fn
+            scale = max(scale, abs(xmid), abs(ymid))
         end
         x1, y1 = x2, y2
     end
     # The mean of the summed values
     if 0 < n_pts < (GOG.npoint(region) - 1)
         Δl /= n_pts
-        if Δl > T(0.1)  # large enough to set the direction
-            norm_Fn = sqrt(Fn_tot[1]^2 + Fn_tot[2]^2)
+        norm_Fn = sqrt(Fn_tot[1]^2 + Fn_tot[2]^2)
+        # The normals' rounding errors grow with the coordinates, as the edges' do
+        Fn_err = 10 * n_pts * eps(T) * scale * abs(force_factor)
+        # large enough to set the direction, and has a direction
+        if Δl > T(0.1) && norm_Fn > Fn_err
             force_dir = (Fn_tot[1] / norm_Fn, Fn_tot[2] / norm_Fn)
         end
     end
     return Δl, force_dir
+end
+
+#=
+1 if the ring of `region` runs anticlockwise and -1 if it runs clockwise, as
+`_ring_orientation` for a region on the host: the sign of the ring's area from the shoelace
+formula, computed with the coordinates relative to the ring's first point.
+=#
+function _ring_orientation(::Type{T}, region::GOG.ArrayPolygon) where T
+    x0, y0 = GOG.getpoint(region, 1)
+    twice_area = zero(T)  # twice the signed area
+    x1, y1 = zero(T), zero(T)
+    for i in 1:GOG.npoint(region)
+        x, y = GOG.getpoint(region, i)
+        x2, y2 = x - x0, y - y0
+        i > 1 && (twice_area += x1 * y2 - y1 * x2)
+        x1, y1 = x2, y2
+    end
+    return twice_area > 0 ? 1 : -1
 end
 
 #=
@@ -607,7 +627,7 @@ moving p1 in that direction makes the overlap larger. Its size is `area * force_
 
 Returns the force, the mean length between the intersection points Δl, and 0, or a negative
 code as the third value: `GOG.CLIP_TOO_SMALL` if `ws` is too small, and `GOG.CLIP_FAILED` if
-the clipping failed or the direction is NaN.
+the clipping failed.
 
 TODO: the direction is reversed once for each region of the overlap after the move that
 intersects `region` and is larger, so two such regions cancel each other out.
@@ -635,8 +655,6 @@ function calc_normal_force(ws::CollisionWorkspace, p1::GOG.ArrayPolygon,
     end
     # Reverse the direction if moving p1 in it makes the overlap larger
     if Δl > FT(0.1)
-        # Moving p1 by NaN makes the clipping fail
-        any(isnan, force_dir) && return force_dir, Δl, GOG.CLIP_FAILED
         GOG.npoint(p1) > size(ws.moved, 2) && return force_dir, Δl, GOG.CLIP_TOO_SMALL
         p1new = _translate_poly!(GOG.ArrayPolygon(ws.moved, k, 0), p1, force_dir[1],
             force_dir[2])
