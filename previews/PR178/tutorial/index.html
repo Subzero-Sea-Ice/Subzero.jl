@@ -102,125 +102,125 @@ generator = VoronoiTesselationFieldGenerator(; nfloes, concentrations, hmean, Δ
   ⊢ maximum_ξ = 1.0e-5
   ⊢ subfloe_point_generator = SubGridPointsGenerator{Float64}(3535.5339059327375)
   ⊢ stress_calculator = DecayAreaScaledCalculator{Float64}(0.2, 0.0)
-</code></pre><h3 id="Calling-initialize_floe_field"><a class="docs-heading-anchor" href="#Calling-initialize_floe_field">Calling <code>initialize_floe_field</code></a><a id="Calling-initialize_floe_field-1"></a><a class="docs-heading-anchor-permalink" href="#Calling-initialize_floe_field" title="Permalink"></a></h3><p>This generator is then the first keyword argument to the <a href="../api/#Subzero.initialize_floe_field"><code>initialize_floe_field</code></a> function. The other required keyword is the simulation domain. After that, we have optional keywords, including but not limited to <code>supress_warnings</code>, <code>rng</code>, and <code>floe_settings</code>. <code>supress_warnings</code> is a boolean that can turn off checks to ensure that all floe&#39;s have at least the minimum set area (see <a href="../api/#Subzero.FloeSettings"><code>FloeSettings</code></a> below) and that all floe centroids are within the <code>domain</code>. <code>rng</code> is a random number generator, possibly seeded for reproducability, used to generate floe heights and other random choices, like which floes to keep/remove to meet the requested concentrations.</p><pre><code class="language-julia hljs">floes = initialize_floe_field(; generator, domain, floe_settings, rng = Xoshiro(2))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">30-element StructArray(::Vector{GeoInterface.Wrappers.Polygon{false, false, Vector{GeoInterface.Wrappers.LinearRing{false, false, Vector{Tuple{Float64, Float64}}, Nothing, Nothing}}, Nothing, Nothing}}, ::Vector{Vector{Float64}}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Vector{Float64}}, ::Vector{Vector{Float64}}, ::Vector{Vector{Float64}}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Subzero.Status}, ::Vector{Int64}, ::Vector{Int64}, ::Vector{Vector{Int64}}, ::Vector{Vector{Int64}}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Matrix{Float64}}, ::Vector{Float64}, ::Vector{Matrix{Float64}}, ::Vector{Int64}, ::Vector{Matrix{Float64}}, ::Vector{Matrix{Float64}}, ::Vector{Matrix{Float64}}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Float64}) with eltype Floe{Float64}:
+</code></pre><h3 id="Calling-initialize_floe_field"><a class="docs-heading-anchor" href="#Calling-initialize_floe_field">Calling <code>initialize_floe_field</code></a><a id="Calling-initialize_floe_field-1"></a><a class="docs-heading-anchor-permalink" href="#Calling-initialize_floe_field" title="Permalink"></a></h3><p>This generator is then the first keyword argument to the <a href="../api/#Subzero.initialize_floe_field"><code>initialize_floe_field</code></a> function. The other required keyword is the simulation domain. After that, we have optional keywords, including but not limited to <code>supress_warnings</code>, <code>rng</code>, and <code>floe_settings</code>. <code>supress_warnings</code> is a boolean that can turn off checks to ensure that all floe&#39;s have at least the minimum set area (see <a href="../api/#Subzero.FloeSettings"><code>FloeSettings</code></a> below) and that all floe centroids are within the <code>domain</code>. <code>rng</code> is a random number generator, possibly seeded for reproducability, used to generate floe heights and other random choices, like which floes to keep/remove to meet the requested concentrations.</p><pre><code class="language-julia hljs">floes = initialize_floe_field(; generator, domain, floe_settings, rng = Xoshiro(2))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">31-element StructArray(::Vector{GeoInterface.Wrappers.Polygon{false, false, Vector{GeoInterface.Wrappers.LinearRing{false, false, Vector{Tuple{Float64, Float64}}, Nothing, Nothing}}, Nothing, Nothing}}, ::Vector{Vector{Float64}}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Vector{Float64}}, ::Vector{Vector{Float64}}, ::Vector{Vector{Float64}}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Subzero.Status}, ::Vector{Int64}, ::Vector{Int64}, ::Vector{Vector{Int64}}, ::Vector{Vector{Int64}}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Matrix{Float64}}, ::Vector{Float64}, ::Vector{Matrix{Float64}}, ::Vector{Int64}, ::Vector{Matrix{Float64}}, ::Vector{Matrix{Float64}}, ::Vector{Matrix{Float64}}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Float64}) with eltype Floe{Float64}:
+ Floe{Float64}
+  ⊢Centroid of (-16866.26924, 4544.23137) m
+  ⊢Height of 0.85092 m
+  ⊢Area of 1.7999502977453e8 m^2
+  ∟Velocity of (u, v, ξ) of (0.0, 0.0, 0.0) in (m/s, m/s, rad/s)
+
+ Floe{Float64}
+  ⊢Centroid of (-6549.1728, 24854.04631) m
+  ⊢Height of 0.94791 m
+  ⊢Area of 2.122688961513e8 m^2
+  ∟Velocity of (u, v, ξ) of (0.0, 0.0, 0.0) in (m/s, m/s, rad/s)
+
+ Floe{Float64}
+  ⊢Centroid of (-94471.29551, 16141.35627) m
+  ⊢Height of 0.83302 m
+  ⊢Area of 1.1929774707307e8 m^2
+  ∟Velocity of (u, v, ξ) of (0.0, 0.0, 0.0) in (m/s, m/s, rad/s)
+
  Floe{Float64}
   ⊢Centroid of (-28433.44964, 77614.73948) m
-  ⊢Height of 0.88413 m
+  ⊢Height of 0.90236 m
   ⊢Area of 1.2214077840437e8 m^2
   ∟Velocity of (u, v, ξ) of (0.0, 0.0, 0.0) in (m/s, m/s, rad/s)
 
  Floe{Float64}
-  ⊢Centroid of (-82855.20431, 77664.77353) m
-  ⊢Height of 1.17143 m
-  ⊢Area of 3.3875802991949e8 m^2
+  ⊢Centroid of (-26024.57799, 35841.56632) m
+  ⊢Height of 1.11066 m
+  ⊢Area of 1.8921716140793e8 m^2
   ∟Velocity of (u, v, ξ) of (0.0, 0.0, 0.0) in (m/s, m/s, rad/s)
 
  Floe{Float64}
-  ⊢Centroid of (-94312.95697, 61176.02829) m
-  ⊢Height of 1.19787 m
-  ⊢Area of 1.2650748762842e8 m^2
-  ∟Velocity of (u, v, ξ) of (0.0, 0.0, 0.0) in (m/s, m/s, rad/s)
-
- Floe{Float64}
-  ⊢Centroid of (-93455.03284, 31969.08023) m
-  ⊢Height of 0.78511 m
-  ⊢Area of 1.238916050177e7 m^2
-  ∟Velocity of (u, v, ξ) of (0.0, 0.0, 0.0) in (m/s, m/s, rad/s)
-
- Floe{Float64}
-  ⊢Centroid of (-3853.90218, 50675.00378) m
-  ⊢Height of 1.1966 m
-  ⊢Area of 1.9300004160695e8 m^2
-  ∟Velocity of (u, v, ξ) of (0.0, 0.0, 0.0) in (m/s, m/s, rad/s)
-
- Floe{Float64}
-  ⊢Centroid of (-83440.61905, 17906.20091) m
-  ⊢Height of 0.85615 m
-  ⊢Area of 1.0198213286204e8 m^2
-  ∟Velocity of (u, v, ξ) of (0.0, 0.0, 0.0) in (m/s, m/s, rad/s)
-
- Floe{Float64}
-  ⊢Centroid of (-86047.12452, 55100.88707) m
-  ⊢Height of 1.23663 m
-  ⊢Area of 1.2945560385123e8 m^2
+  ⊢Centroid of (-71792.99238, 23232.04239) m
+  ⊢Height of 0.93286 m
+  ⊢Area of 2.3302839889591e8 m^2
   ∟Velocity of (u, v, ξ) of (0.0, 0.0, 0.0) in (m/s, m/s, rad/s)
 
  Floe{Float64}
   ⊢Centroid of (-58258.08622, 53949.454) m
-  ⊢Height of 1.10879 m
+  ⊢Height of 0.83214 m
   ⊢Area of 2.3123725622522e8 m^2
   ∟Velocity of (u, v, ξ) of (0.0, 0.0, 0.0) in (m/s, m/s, rad/s)
 
  Floe{Float64}
-  ⊢Centroid of (-69172.18558, 63972.41165) m
-  ⊢Height of 1.1725 m
-  ⊢Area of 2.3287467169655e8 m^2
+  ⊢Centroid of (-75457.12331, 9932.96234) m
+  ⊢Height of 1.1407 m
+  ⊢Area of 1.4972339200773e8 m^2
   ∟Velocity of (u, v, ξ) of (0.0, 0.0, 0.0) in (m/s, m/s, rad/s)
 
  Floe{Float64}
-  ⊢Centroid of (-34916.5513, 97462.99567) m
-  ⊢Height of 0.885 m
-  ⊢Area of 4.179013170122e7 m^2
+  ⊢Centroid of (-94312.95697, 61176.02829) m
+  ⊢Height of 1.2268 m
+  ⊢Area of 1.2650748762842e8 m^2
+  ∟Velocity of (u, v, ξ) of (0.0, 0.0, 0.0) in (m/s, m/s, rad/s)
+
+ Floe{Float64}
+  ⊢Centroid of (-83440.61905, 17906.20091) m
+  ⊢Height of 0.87837 m
+  ⊢Area of 1.0198213286204e8 m^2
   ∟Velocity of (u, v, ξ) of (0.0, 0.0, 0.0) in (m/s, m/s, rad/s)
 
  ⋮
  Floe{Float64}
-  ⊢Centroid of (-41149.62231, 81092.42556) m
-  ⊢Height of 0.84236 m
-  ⊢Area of 1.6419499065856e8 m^2
+  ⊢Centroid of (-10143.59706, 36942.49494) m
+  ⊢Height of 0.89882 m
+  ⊢Area of 1.6096068570281e8 m^2
   ∟Velocity of (u, v, ξ) of (0.0, 0.0, 0.0) in (m/s, m/s, rad/s)
 
  Floe{Float64}
-  ⊢Centroid of (-43658.94363, 97518.74224) m
-  ⊢Height of 1.01154 m
-  ⊢Area of 5.534831978365e7 m^2
+  ⊢Centroid of (-89483.76045, 36935.06251) m
+  ⊢Height of 1.17362 m
+  ⊢Area of 8.694151756001e7 m^2
   ∟Velocity of (u, v, ξ) of (0.0, 0.0, 0.0) in (m/s, m/s, rad/s)
 
  Floe{Float64}
-  ⊢Centroid of (-74896.08451, 44864.82045) m
-  ⊢Height of 1.19886 m
-  ⊢Area of 2.1589697496724e8 m^2
+  ⊢Centroid of (-89464.73476, 46333.8142) m
+  ⊢Height of 0.98265 m
+  ⊢Area of 2.0589901840394e8 m^2
   ∟Velocity of (u, v, ξ) of (0.0, 0.0, 0.0) in (m/s, m/s, rad/s)
 
  Floe{Float64}
-  ⊢Centroid of (-10542.08342, 73406.16081) m
-  ⊢Height of 1.0371 m
-  ⊢Area of 2.5681233071673e8 m^2
+  ⊢Centroid of (-95484.36703, 76880.10286) m
+  ⊢Height of 0.80232 m
+  ⊢Area of 2.1510977074353e8 m^2
   ∟Velocity of (u, v, ξ) of (0.0, 0.0, 0.0) in (m/s, m/s, rad/s)
 
  Floe{Float64}
-  ⊢Centroid of (-38600.93795, 74022.05197) m
-  ⊢Height of 1.11642 m
-  ⊢Area of 4.893587044457e7 m^2
+  ⊢Centroid of (-93076.11042, 5093.95368) m
+  ⊢Height of 0.82048 m
+  ⊢Area of 1.4294515996522e8 m^2
   ∟Velocity of (u, v, ξ) of (0.0, 0.0, 0.0) in (m/s, m/s, rad/s)
 
  Floe{Float64}
-  ⊢Centroid of (-79969.66576, 62991.93681) m
-  ⊢Height of 0.97673 m
-  ⊢Area of 9.959791056972e7 m^2
+  ⊢Centroid of (-7243.8239, 10037.98511) m
+  ⊢Height of 1.07729 m
+  ⊢Area of 1.9339619658781e8 m^2
   ∟Velocity of (u, v, ξ) of (0.0, 0.0, 0.0) in (m/s, m/s, rad/s)
 
  Floe{Float64}
-  ⊢Centroid of (-40174.60903, 29824.87499) m
-  ⊢Height of 0.88991 m
-  ⊢Area of 2.3522567210968e8 m^2
+  ⊢Centroid of (-65068.13818, 95057.68401) m
+  ⊢Height of 0.80276 m
+  ⊢Area of 1.1405593696584e8 m^2
   ∟Velocity of (u, v, ξ) of (0.0, 0.0, 0.0) in (m/s, m/s, rad/s)
 
  Floe{Float64}
-  ⊢Centroid of (-64275.67525, 7300.38609) m
-  ⊢Height of 1.12323 m
-  ⊢Area of 1.6938036704088e8 m^2
+  ⊢Centroid of (-66606.54511, 43051.81466) m
+  ⊢Height of 0.81102 m
+  ⊢Area of 9.498325330059e7 m^2
   ∟Velocity of (u, v, ξ) of (0.0, 0.0, 0.0) in (m/s, m/s, rad/s)
 
  Floe{Float64}
-  ⊢Centroid of (-33601.67227, 2413.74685) m
-  ⊢Height of 1.15386 m
-  ⊢Area of 8.4731506629e7 m^2
+  ⊢Centroid of (-20651.92702, 21242.76622) m
+  ⊢Height of 1.23534 m
+  ⊢Area of 2.7431173936098e8 m^2
   ∟Velocity of (u, v, ξ) of (0.0, 0.0, 0.0) in (m/s, m/s, rad/s)
 </code></pre><p>We can add the floes to the domain above.</p><pre><code class="language-julia hljs">floe_color = RGBf(217/255, 226/255, 225/255)  # blue color for floes
 poly!(ax1, floes.poly; color = floe_color) # plot the topography
 ax1.title = &quot;Grid, Domain, and Floe Setup&quot;
-fig  # display the figure</code></pre><img src="6704f16e.png" alt="Example block output" width="392" height="450"/><h2 id="Creating-a-Model"><a class="docs-heading-anchor" href="#Creating-a-Model">Creating a Model</a><a id="Creating-a-Model-1"></a><a class="docs-heading-anchor-permalink" href="#Creating-a-Model" title="Permalink"></a></h2><p>A <code>Model</code> combines all of the above components into the <code>Struct</code> that defines the physical aspects of a Subzero simulation. There are a few constraints: the domain must fall within the grid, the ocean and atmosphere must share the same grid (which can always be updated when the infrastructure for different grids is in place), and all fields must share the same Float type (i.e. <code>Float64</code> or <code>Float32</code>). This Float type will then be the Float type of the model, so it cannot be directly specified like it can when creating the <code>Model</code> fields.</p><p>A model can be made as follows:</p><pre><code class="language-julia hljs">model = Model(; grid, domain, ocean, atmos, floes)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">Model{Float64, ...}
+fig  # display the figure</code></pre><img src="6bf8bb60.png" alt="Example block output" width="392" height="450"/><h2 id="Creating-a-Model"><a class="docs-heading-anchor" href="#Creating-a-Model">Creating a Model</a><a id="Creating-a-Model-1"></a><a class="docs-heading-anchor-permalink" href="#Creating-a-Model" title="Permalink"></a></h2><p>A <code>Model</code> combines all of the above components into the <code>Struct</code> that defines the physical aspects of a Subzero simulation. There are a few constraints: the domain must fall within the grid, the ocean and atmosphere must share the same grid (which can always be updated when the infrastructure for different grids is in place), and all fields must share the same Float type (i.e. <code>Float64</code> or <code>Float32</code>). This Float type will then be the Float type of the model, so it cannot be directly specified like it can when creating the <code>Model</code> fields.</p><p>A model can be made as follows:</p><pre><code class="language-julia hljs">model = Model(; grid, domain, ocean, atmos, floes)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">Model{Float64, ...}
  ⊢RegRectilinearGrid{Float64}
   ⊢x extent (-100000.0 to 100000.0) with 20 grid cells of size 10000.0 m
   ∟y extent (0.0 to 100000.0) with 10 grid cells of size 10000.0 m
@@ -243,9 +243,9 @@ fig  # display the figure</code></pre><img src="6704f16e.png" alt="Example block
   ⊢Average v-velocity of: 0.0 m/s
   ∟Average temperature of: -2.0 C
  ∟Floe List:
-  ⊢Number of floes: 30
-  ⊢Total floe area: 4.84616127874614e9
-  ∟Average floe height: 1.01453</code></pre><h2 id="Constants"><a class="docs-heading-anchor" href="#Constants">Constants</a><a id="Constants-1"></a><a class="docs-heading-anchor-permalink" href="#Constants" title="Permalink"></a></h2><p>We can then set a group of <a href="../api/#Subzero.Constants"><code>Constants</code></a>, which are a set of important physical parameters, like the ocean coriolis frequency and the air density. All constants have a default value, so you only need to change the ones that specifically affect your simulation. All constants and default values are listed in the <a href="../api/#Subzero.Constants"><code>Constants</code></a> documentation.</p><p>Here, I will just use the default values:</p><pre><code class="language-julia hljs">consts = Constants()</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">Constants{Float64}
+  ⊢Number of floes: 31
+  ⊢Total floe area: 4.98619007031146e9
+  ∟Average floe height: 0.95223</code></pre><h2 id="Constants"><a class="docs-heading-anchor" href="#Constants">Constants</a><a id="Constants-1"></a><a class="docs-heading-anchor-permalink" href="#Constants" title="Permalink"></a></h2><p>We can then set a group of <a href="../api/#Subzero.Constants"><code>Constants</code></a>, which are a set of important physical parameters, like the ocean coriolis frequency and the air density. All constants have a default value, so you only need to change the ones that specifically affect your simulation. All constants and default values are listed in the <a href="../api/#Subzero.Constants"><code>Constants</code></a> documentation.</p><p>Here, I will just use the default values:</p><pre><code class="language-julia hljs">consts = Constants()</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">Constants{Float64}
   ⊢ ρo = 1027.0
   ⊢ ρa = 1.2
   ⊢ Cd_io = 0.003
@@ -286,7 +286,7 @@ init_fn, checkpoint_fn, floe_fn = &quot;tutorial_init_state.jld2&quot;, &quot;tu
 )</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">Simulation
   ⊢Timestep: 10 seconds
   ⊢Runtime: 20000 timesteps
-  ⊢RNG: Xoshiro(0x61d4fff6f5b90a26, 0x1241d94925e38e4e, 0x73e816d2e915658e, 0x85448d10147740b8, 0x8102d961841175de)
+  ⊢RNG: Xoshiro(0xcdcb6831de896a9d, 0x220f449ea695c943, 0x6929ec2546fb9212, 0xfabd6505c6843dce, 0x1cf895f0a2d25162)
   ⊢verbose: false
   ⊢model
   ⊢consts
@@ -294,4 +294,4 @@ init_fn, checkpoint_fn, floe_fn = &quot;tutorial_init_state.jld2&quot;, &quot;tu
   ⊢collision_settings
   ∟ ...</code></pre><div class="admonition is-info" id="Note-32044cbb386155bd"><header class="admonition-header">Note<a class="admonition-anchor" href="#Note-32044cbb386155bd" title="Permalink"></a></header><div class="admonition-body"><p>Subzero also has a custom logger, <a href="../api/#Subzero.SubzeroLogger"><code>SubzeroLogger</code></a>, which logs all of the info and warning messages that Subzero throws over   the course of a simularion into a log file. It will only output each unique message <code>messages_per_tstep</code> times, which can be passed   to the <code>run!</code> function. You can also create your own <code>SubzeroLogger</code>. However, here, for simplicity of the tutorial, I will turn off   all logging at or below <code>Info</code>.</p></div></div><pre><code class="language-julia hljs">Logging.disable_logging(Logging.Info)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">LogLevel(1)</code></pre><h2 id="Running-the-Simulation"><a class="docs-heading-anchor" href="#Running-the-Simulation">Running the Simulation</a><a id="Running-the-Simulation-1"></a><a class="docs-heading-anchor-permalink" href="#Running-the-Simulation" title="Permalink"></a></h2><p>You can now use the <a href="../api/#Subzero.run!"><code>run!</code></a> function to run the simulation.</p><pre><code class="language-julia hljs">run!(sim)</code></pre><div class="admonition is-info" id="Note-3ed0397835b3973e"><header class="admonition-header">Note<a class="admonition-anchor" href="#Note-3ed0397835b3973e" title="Permalink"></a></header><div class="admonition-body"><p>If you wish to couple to Oceananigans, you will need to run each model timestep by timestep   and pass the needed fields back and forth. You can run a single timestep of the simulation   using the <a href="../api/#Subzero.timestep_sim!"><code>timestep_sim!</code></a> function.</p></div></div><p>If you run your simulation in multiple parts and need to re-start your simulation from files, the <a href="../api/#Subzero.restart!"><code>restart!</code></a> function will be a good place to start. However, note that it is quite simple and users may need to write their own restart function if they want more complex behavior.</p><h2 id="Plotting-the-Simulation"><a class="docs-heading-anchor" href="#Plotting-the-Simulation">Plotting the Simulation</a><a id="Plotting-the-Simulation-1"></a><a class="docs-heading-anchor-permalink" href="#Plotting-the-Simulation" title="Permalink"></a></h2><p>If your simulation has both a <a href="../api/#Subzero.FloeOutputWriter"><code>FloeOutputWriter</code></a> and an <a href="../api/#Subzero.InitialStateOutputWriter"><code>InitialStateOutputWriter</code></a>, you can use the built in plotting function to make an MP4 file with each frame as a timestep saved by the <code>FloeOutputWriter</code>. This plotting function <code>plot_sim</code> is quite simple and just meant to get you started. You may need to add more complex plotting code to suit your needs.</p><pre><code class="language-julia hljs">plot_sim(joinpath(dir, floe_fn), joinpath(dir, init_fn), sim.Δt, joinpath(dir, &quot;tutorial.mp4&quot;))</code></pre><video width="auto" controls autoplay loop>
 <source src="../tutorial/tutorial.mp4" type="video/mp4">
-</video><h2 id="Reproducibility"><a class="docs-heading-anchor" href="#Reproducibility">Reproducibility</a><a id="Reproducibility-1"></a><a class="docs-heading-anchor-permalink" href="#Reproducibility" title="Permalink"></a></h2><p>The simulations are currently completly reproducible when run single-threaded. The simulation takes a <code>rng</code> argument, and if it is provided with a seeded random number generator, then two simulations with the same set of starting floes will produce the exact same results. Note that the same set of floes can be reproduced by providing a seeded random number generator to the floe creation functions. Simulation reproducability has not been achieved for multi-threaded runs.</p><hr/><p><em>This page was generated using <a href="https://github.com/fredrikekre/Literate.jl">Literate.jl</a>.</em></p></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../">« Introduction</a><a class="docs-footer-nextpage" href="../examples/shear_flow/">Shear Flow with Periodic Boundaries »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Friday 18 December 2026 14:40">Friday 18 December 2026</span>. Using Julia version 1.13.5.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>
+</video><h2 id="Reproducibility"><a class="docs-heading-anchor" href="#Reproducibility">Reproducibility</a><a id="Reproducibility-1"></a><a class="docs-heading-anchor-permalink" href="#Reproducibility" title="Permalink"></a></h2><p>The simulations are currently completly reproducible when run single-threaded. The simulation takes a <code>rng</code> argument, and if it is provided with a seeded random number generator, then two simulations with the same set of starting floes will produce the exact same results. Note that the same set of floes can be reproduced by providing a seeded random number generator to the floe creation functions. Simulation reproducability has not been achieved for multi-threaded runs.</p><hr/><p><em>This page was generated using <a href="https://github.com/fredrikekre/Literate.jl">Literate.jl</a>.</em></p></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../">« Introduction</a><a class="docs-footer-nextpage" href="../examples/shear_flow/">Shear Flow with Periodic Boundaries »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Saturday 19 December 2026 12:09">Saturday 19 December 2026</span>. Using Julia version 1.13.5.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>

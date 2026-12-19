@@ -42,47 +42,84 @@ domain = Domain(; north = nboundary, south = sboundary, east = eboundary, west =
     stress_calculator = DecayAreaScaledCalculator(),
 )
 floe_generator = VoronoiTesselationFieldGenerator(; nfloes = 75, concentrations = [0.7], hmean, Δh)
-floe_arr = initialize_floe_field(FT; generator = floe_generator, domain, rng = Xoshiro(3), floe_settings = floe_settings)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">77-element StructArray(::Vector{GeoInterface.Wrappers.Polygon{false, false, Vector{GeoInterface.Wrappers.LinearRing{false, false, Vector{Tuple{Float64, Float64}}, Nothing, Nothing}}, Nothing, Nothing}}, ::Vector{Vector{Float64}}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Vector{Float64}}, ::Vector{Vector{Float64}}, ::Vector{Vector{Float64}}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Subzero.Status}, ::Vector{Int64}, ::Vector{Int64}, ::Vector{Vector{Int64}}, ::Vector{Vector{Int64}}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Matrix{Float64}}, ::Vector{Float64}, ::Vector{Matrix{Float64}}, ::Vector{Int64}, ::Vector{Matrix{Float64}}, ::Vector{Matrix{Float64}}, ::Vector{Matrix{Float64}}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Float64}) with eltype Floe{Float64}:
+floe_arr = initialize_floe_field(FT; generator = floe_generator, domain, rng = Xoshiro(3), floe_settings = floe_settings)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">76-element StructArray(::Vector{GeoInterface.Wrappers.Polygon{false, false, Vector{GeoInterface.Wrappers.LinearRing{false, false, Vector{Tuple{Float64, Float64}}, Nothing, Nothing}}, Nothing, Nothing}}, ::Vector{Vector{Float64}}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Vector{Float64}}, ::Vector{Vector{Float64}}, ::Vector{Vector{Float64}}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Subzero.Status}, ::Vector{Int64}, ::Vector{Int64}, ::Vector{Vector{Int64}}, ::Vector{Vector{Int64}}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Matrix{Float64}}, ::Vector{Float64}, ::Vector{Matrix{Float64}}, ::Vector{Int64}, ::Vector{Matrix{Float64}}, ::Vector{Matrix{Float64}}, ::Vector{Matrix{Float64}}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Float64}) with eltype Floe{Float64}:
  Floe{Float64}
-  ⊢Centroid of (69737.26796, 57783.60867) m
+  ⊢Centroid of (40972.8889, 1763.70626) m
   ⊢Height of 0.25 m
-  ⊢Area of 1.568338356922e7 m^2
+  ⊢Area of 2.318663157452e7 m^2
   ∟Velocity of (u, v, ξ) of (0.0, 0.0, 0.0) in (m/s, m/s, rad/s)
 
  Floe{Float64}
-  ⊢Centroid of (47265.80984, 23976.84359) m
+  ⊢Centroid of (53302.91488, 88340.11029) m
   ⊢Height of 0.25 m
-  ⊢Area of 1.0347634530574e8 m^2
+  ⊢Area of 5.910835079428e7 m^2
   ∟Velocity of (u, v, ξ) of (0.0, 0.0, 0.0) in (m/s, m/s, rad/s)
 
  Floe{Float64}
-  ⊢Centroid of (65067.19204, 17742.94609) m
+  ⊢Centroid of (46402.56897, 81220.15809) m
   ⊢Height of 0.25 m
-  ⊢Area of 1.117016619884e7 m^2
+  ⊢Area of 1.0713647716324e8 m^2
   ∟Velocity of (u, v, ξ) of (0.0, 0.0, 0.0) in (m/s, m/s, rad/s)
 
  Floe{Float64}
-  ⊢Centroid of (66742.00503, 39061.04421) m
+  ⊢Centroid of (34880.3319, 15032.61421) m
   ⊢Height of 0.25 m
-  ⊢Area of 2.684660021698e7 m^2
+  ⊢Area of 2.408404483489e7 m^2
   ∟Velocity of (u, v, ξ) of (0.0, 0.0, 0.0) in (m/s, m/s, rad/s)
 
  Floe{Float64}
-  ⊢Centroid of (68383.16346, 18448.59657) m
+  ⊢Centroid of (71665.21563, 3187.46583) m
   ⊢Height of 0.25 m
-  ⊢Area of 2.415875239623e7 m^2
+  ⊢Area of 5.247733883021e7 m^2
   ∟Velocity of (u, v, ξ) of (0.0, 0.0, 0.0) in (m/s, m/s, rad/s)
 
  Floe{Float64}
-  ⊢Centroid of (31470.19764, 57177.11967) m
+  ⊢Centroid of (70396.10754, 67652.41536) m
   ⊢Height of 0.25 m
-  ⊢Area of 3.258321777488e7 m^2
+  ⊢Area of 3.727192265003e7 m^2
   ∟Velocity of (u, v, ξ) of (0.0, 0.0, 0.0) in (m/s, m/s, rad/s)
 
  Floe{Float64}
-  ⊢Centroid of (29345.06611, 64673.74641) m
+  ⊢Centroid of (71090.30849, 92550.91563) m
   ⊢Height of 0.25 m
-  ⊢Area of 2.172916663444e7 m^2
+  ⊢Area of 4.113243242341e7 m^2
+  ∟Velocity of (u, v, ξ) of (0.0, 0.0, 0.0) in (m/s, m/s, rad/s)
+
+ Floe{Float64}
+  ⊢Centroid of (61797.30579, 10184.73075) m
+  ⊢Height of 0.25 m
+  ⊢Area of 6.25981126322e6 m^2
+  ∟Velocity of (u, v, ξ) of (0.0, 0.0, 0.0) in (m/s, m/s, rad/s)
+
+ Floe{Float64}
+  ⊢Centroid of (62090.56357, 7963.38684) m
+  ⊢Height of 0.25 m
+  ⊢Area of 1.347440777687e7 m^2
+  ∟Velocity of (u, v, ξ) of (0.0, 0.0, 0.0) in (m/s, m/s, rad/s)
+
+ Floe{Float64}
+  ⊢Centroid of (66181.95253, 52971.91142) m
+  ⊢Height of 0.25 m
+  ⊢Area of 6.736089742608e7 m^2
+  ∟Velocity of (u, v, ξ) of (0.0, 0.0, 0.0) in (m/s, m/s, rad/s)
+
+ ⋮
+ Floe{Float64}
+  ⊢Centroid of (65413.11215, 84503.4646) m
+  ⊢Height of 0.25 m
+  ⊢Area of 2.430092630821e7 m^2
+  ∟Velocity of (u, v, ξ) of (0.0, 0.0, 0.0) in (m/s, m/s, rad/s)
+
+ Floe{Float64}
+  ⊢Centroid of (69405.12069, 73998.49911) m
+  ⊢Height of 0.25 m
+  ⊢Area of 7.9075587942e7 m^2
+  ∟Velocity of (u, v, ξ) of (0.0, 0.0, 0.0) in (m/s, m/s, rad/s)
+
+ Floe{Float64}
+  ⊢Centroid of (39955.30537, 4858.04442) m
+  ⊢Height of 0.25 m
+  ⊢Area of 2.173461242506e7 m^2
   ∟Velocity of (u, v, ξ) of (0.0, 0.0, 0.0) in (m/s, m/s, rad/s)
 
  Floe{Float64}
@@ -92,70 +129,33 @@ floe_arr = initialize_floe_field(FT; generator = floe_generator, domain, rng = X
   ∟Velocity of (u, v, ξ) of (0.0, 0.0, 0.0) in (m/s, m/s, rad/s)
 
  Floe{Float64}
-  ⊢Centroid of (30797.91042, 51695.28907) m
+  ⊢Centroid of (75060.69246, 15372.36936) m
   ⊢Height of 0.25 m
-  ⊢Area of 1.340857161312e7 m^2
+  ⊢Area of 1.619362999059e7 m^2
   ∟Velocity of (u, v, ξ) of (0.0, 0.0, 0.0) in (m/s, m/s, rad/s)
 
  Floe{Float64}
-  ⊢Centroid of (38489.15398, 88371.05636) m
+  ⊢Centroid of (49385.08061, 50511.14718) m
   ⊢Height of 0.25 m
-  ⊢Area of 7.818403899649e7 m^2
-  ∟Velocity of (u, v, ξ) of (0.0, 0.0, 0.0) in (m/s, m/s, rad/s)
-
- ⋮
- Floe{Float64}
-  ⊢Centroid of (46460.02913, 9299.60876) m
-  ⊢Height of 0.25 m
-  ⊢Area of 2.247414444534e7 m^2
+  ⊢Area of 2.476658815916e7 m^2
   ∟Velocity of (u, v, ξ) of (0.0, 0.0, 0.0) in (m/s, m/s, rad/s)
 
  Floe{Float64}
-  ⊢Centroid of (40663.83274, 54231.56218) m
+  ⊢Centroid of (36525.95882, 54069.80762) m
   ⊢Height of 0.25 m
-  ⊢Area of 2.335732274489e7 m^2
-  ∟Velocity of (u, v, ξ) of (0.0, 0.0, 0.0) in (m/s, m/s, rad/s)
-
- Floe{Float64}
-  ⊢Centroid of (32494.19391, 73891.10361) m
-  ⊢Height of 0.25 m
-  ⊢Area of 1.8180361744848e8 m^2
-  ∟Velocity of (u, v, ξ) of (0.0, 0.0, 0.0) in (m/s, m/s, rad/s)
-
- Floe{Float64}
-  ⊢Centroid of (59282.94947, 34785.22907) m
-  ⊢Height of 0.25 m
-  ⊢Area of 1.5144841055465e8 m^2
-  ∟Velocity of (u, v, ξ) of (0.0, 0.0, 0.0) in (m/s, m/s, rad/s)
-
- Floe{Float64}
-  ⊢Centroid of (31061.83997, 8164.60547) m
-  ⊢Height of 0.25 m
-  ⊢Area of 9.55393048531e6 m^2
-  ∟Velocity of (u, v, ξ) of (0.0, 0.0, 0.0) in (m/s, m/s, rad/s)
-
- Floe{Float64}
-  ⊢Centroid of (48792.71312, 91358.78515) m
-  ⊢Height of 0.25 m
-  ⊢Area of 4.339968138094e7 m^2
-  ∟Velocity of (u, v, ξ) of (0.0, 0.0, 0.0) in (m/s, m/s, rad/s)
-
- Floe{Float64}
-  ⊢Centroid of (29363.70946, 4664.58539) m
-  ⊢Height of 0.25 m
-  ⊢Area of 2.983913459886e7 m^2
-  ∟Velocity of (u, v, ξ) of (0.0, 0.0, 0.0) in (m/s, m/s, rad/s)
-
- Floe{Float64}
-  ⊢Centroid of (50565.58158, 98180.34667) m
-  ⊢Height of 0.25 m
-  ⊢Area of 2.022809821757e7 m^2
+  ⊢Area of 1.122895103726e7 m^2
   ∟Velocity of (u, v, ξ) of (0.0, 0.0, 0.0) in (m/s, m/s, rad/s)
 
  Floe{Float64}
   ⊢Centroid of (47946.1723, 42658.36046) m
   ⊢Height of 0.25 m
   ⊢Area of 9.421356557589e7 m^2
+  ∟Velocity of (u, v, ξ) of (0.0, 0.0, 0.0) in (m/s, m/s, rad/s)
+
+ Floe{Float64}
+  ⊢Centroid of (48298.79506, 31408.85625) m
+  ⊢Height of 0.25 m
+  ⊢Area of 1.1034626489997e8 m^2
   ∟Velocity of (u, v, ξ) of (0.0, 0.0, 0.0) in (m/s, m/s, rad/s)
 </code></pre><h2 id="Model-Creation"><a class="docs-heading-anchor" href="#Model-Creation">Model Creation</a><a id="Model-Creation-1"></a><a class="docs-heading-anchor-permalink" href="#Model-Creation" title="Permalink"></a></h2><pre><code class="language-julia hljs">model = Model(; grid, ocean, atmos, domain, floes = floe_arr)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">Model{Float64, ...}
  ⊢RegRectilinearGrid{Float64}
@@ -180,8 +180,8 @@ floe_arr = initialize_floe_field(FT; generator = floe_generator, domain, rng = X
   ⊢Average v-velocity of: 0.0 m/s
   ∟Average temperature of: 0.0 C
  ∟Floe List:
-  ⊢Number of floes: 77
-  ⊢Total floe area: 3.44509642781778e9
+  ⊢Number of floes: 76
+  ⊢Total floe area: 3.4805124295342e9
   ∟Average floe height: 0.25</code></pre><h2 id="Constants-Creation"><a class="docs-heading-anchor" href="#Constants-Creation">Constants Creation</a><a id="Constants-Creation-1"></a><a class="docs-heading-anchor-permalink" href="#Constants-Creation" title="Permalink"></a></h2><pre><code class="language-julia hljs">modulus = 1.5e3*(mean(sqrt.(floe_arr.area)) + minimum(sqrt.(floe_arr.area)))
 consts = Constants(; E = modulus)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">Constants{Float64}
   ⊢ ρo = 1027.0
@@ -195,7 +195,7 @@ consts = Constants(; E = modulus)</code></pre><pre class="documenter-example-out
   ⊢ k = 2.14
   ⊢ ν = 0.3
   ⊢ μ = 0.2
-  ⊢ E = 1.1973333357660856e7
+  ⊢ E = 1.3335231711909039e7
 </code></pre><h2 id="Settings-Creation"><a class="docs-heading-anchor" href="#Settings-Creation">Settings Creation</a><a id="Settings-Creation-1"></a><a class="docs-heading-anchor-permalink" href="#Settings-Creation" title="Permalink"></a></h2><h3 id="Fracture-Settings"><a class="docs-heading-anchor" href="#Fracture-Settings">Fracture Settings</a><a id="Fracture-Settings-1"></a><a class="docs-heading-anchor-permalink" href="#Fracture-Settings" title="Permalink"></a></h3><pre><code class="language-julia hljs">fracture_settings = FractureSettings(;
         fractures_on = true,
         criteria = HiblerYieldCurve(floe_arr),
@@ -346,6 +346,6 @@ writers = OutputWriters(initwriter, floewriter)</code></pre><pre class="document
 4950 timesteps
 5000 timesteps
 sim done running!
- 25.942730 seconds (153.07 M allocations: 14.334 GiB, 6.34% gc time, 15.14% compilation time: &lt;1% of which was recompilation)</code></pre><h2 id="Plotting-the-Simulation"><a class="docs-heading-anchor" href="#Plotting-the-Simulation">Plotting the Simulation</a><a id="Plotting-the-Simulation-1"></a><a class="docs-heading-anchor-permalink" href="#Plotting-the-Simulation" title="Permalink"></a></h2><pre><code class="language-julia hljs">plot_sim(joinpath(dir, floe_fn), joinpath(dir, init_fn), Δt, joinpath(dir, &quot;simple_strait.mp4&quot;))</code></pre><video width="auto" controls autoplay loop>
+ 18.791883 seconds (147.97 M allocations: 13.416 GiB, 7.73% gc time, 17.40% compilation time: &lt;1% of which was recompilation)</code></pre><h2 id="Plotting-the-Simulation"><a class="docs-heading-anchor" href="#Plotting-the-Simulation">Plotting the Simulation</a><a id="Plotting-the-Simulation-1"></a><a class="docs-heading-anchor-permalink" href="#Plotting-the-Simulation" title="Permalink"></a></h2><pre><code class="language-julia hljs">plot_sim(joinpath(dir, floe_fn), joinpath(dir, init_fn), Δt, joinpath(dir, &quot;simple_strait.mp4&quot;))</code></pre><video width="auto" controls autoplay loop>
 <source src="../simple_strait/simple_strait.mp4" type="video/mp4">
-</video><div class="admonition is-info" id="Note-e738c29b45d763a8"><header class="admonition-header">Note<a class="admonition-anchor" href="#Note-e738c29b45d763a8" title="Permalink"></a></header><div class="admonition-body"><p>Note that this is just using the built-in basic plotting. However, it is easy to write   your own plotting code. See the source code for a basic outline.</p></div></div><hr/><p><em>This page was generated using <a href="https://github.com/fredrikekre/Literate.jl">Literate.jl</a>.</em></p></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../shear_flow/">« Shear Flow with Periodic Boundaries</a><a class="docs-footer-nextpage" href="../forcing_contained_floes/">Floes Bounded by Ocean Currents »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Friday 18 December 2026 14:40">Friday 18 December 2026</span>. Using Julia version 1.13.5.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>
+</video><div class="admonition is-info" id="Note-e738c29b45d763a8"><header class="admonition-header">Note<a class="admonition-anchor" href="#Note-e738c29b45d763a8" title="Permalink"></a></header><div class="admonition-body"><p>Note that this is just using the built-in basic plotting. However, it is easy to write   your own plotting code. See the source code for a basic outline.</p></div></div><hr/><p><em>This page was generated using <a href="https://github.com/fredrikekre/Literate.jl">Literate.jl</a>.</em></p></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../shear_flow/">« Shear Flow with Periodic Boundaries</a><a class="docs-footer-nextpage" href="../forcing_contained_floes/">Floes Bounded by Ocean Currents »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Saturday 19 December 2026 12:09">Saturday 19 December 2026</span>. Using Julia version 1.13.5.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>
