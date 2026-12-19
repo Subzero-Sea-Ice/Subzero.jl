@@ -490,14 +490,13 @@ PairForces(f::PairForces, k) = PairForces(f.force, f.point, f.overlap, Int(k))
 max_forces(f::PairForces) = size(f.force, 2)
 
 #=
-Velocity of the point (x, y) of floe i, including the floe's rotation.
-
-TODO: the rotation's part looks wrong. A floe that rotates with angular velocity ξ around its
-centroid (cx, cy) moves the point with (-ξ(y - cy), ξ(x - cx)), not (ξ(x - cx), ξ(y - cy)).
+Velocity of the point (x, y) of floe i, including the floe's rotation: the floe rotates
+anticlockwise at ξ about its centroid, so a point at (dx, dy) from the centroid moves at
+ξ⋅(-dy, dx).
 =#
 function _get_velocity(floes::FixedWidthFloes, i, x, y)
-    u = floes.u[i] + floes.ξ[i] * (x - floes.centroid[i, 1])
-    v = floes.v[i] + floes.ξ[i] * (y - floes.centroid[i, 2])
+    u = floes.u[i] - floes.ξ[i] * (y - floes.centroid[i, 2])
+    v = floes.v[i] + floes.ξ[i] * (x - floes.centroid[i, 1])
     return u, v
 end
 
