@@ -129,7 +129,8 @@ each floe: bit for bit with Float64 floes.
         cols = Int.([Subzero.floeidx, Subzero.xforce, Subzero.yforce, Subzero.xpoint,
             Subzero.ypoint, Subzero.overlap])
         different = Tuple{Int, Int}[]
-        n_contacts, n_forces, n_remove, n_ghost_forces, n_corner, n_failed = 0, 0, 0, 0, 0, 0
+        n_contacts, n_forces, n_remove, n_corner, n_failed = 0, 0, 0, 0, 0
+        n_ghosts_at_walls = 0  # ghosts that would touch a wall if they weren't ghosts
         n_several = 0  # contacts with several forces
         for (case, (floes, domain)) in enumerate(_wall_test_cases(FT))
             fwf = Subzero.FixedWidthFloes(floes)
@@ -137,6 +138,12 @@ each floe: bit for bit with Float64 floes.
             n, flags, forces = _host_wall_interactions(fwf, contacts, domain, consts,
                 max_overlap)
             n_contacts += length(n)
+            # ghosts have no contacts, as on the CPU
+            @test all(p -> fwf.ghost_id[contacts[p, 1]] == 0, axes(contacts, 1))
+            not_ghosts = deepcopy(fwf)
+            not_ghosts.ghost_id .= 0
+            n_ghosts_at_walls += count(i -> fwf.ghost_id[i] != 0,
+                _host_contacts(not_ghosts, domain)[:, 1])
             for i in eachindex(floes)
                 cpu = deepcopy(floes[[i]])
                 cpu.status[1].tag = Subzero.active
@@ -165,18 +172,17 @@ each floe: bit for bit with Float64 floes.
                 n_forces += size(rows, 1)
                 n_remove += remove
                 n_several += count(p -> n[p] > 1, mine)
-                floes.ghost_id[i] != 0 && (n_ghost_forces += size(rows, 1))
             end
         end
         @test isempty(different)
         # The test covers many contacts and forces, removed floes, floes at two walls,
-        # contacts with several forces, and ghosts
+        # contacts with several forces, and ghosts that reach past a wall
         @test n_contacts > 300
         @test n_forces > 100
         @test n_remove > 100
         @test n_corner > 5
         @test n_several > 3
-        @test n_ghost_forces > 5
+        @test n_ghosts_at_walls > 5
         @test n_failed == 0
     end
 
@@ -195,6 +201,43 @@ each floe: bit for bit with Float64 floes.
             _max_overlap(FT))
         @test all(==(0), n)
         @test !any(remove)
+    end
+
+    #= A floe across a periodic edge next to a collision wall touches the wall once, as the
+    same floe away from the periodic edge does: its ghost doesn't touch the wall (see issue
+    #181). With the same force, apart from rounding: the floe at the edge is further from the
+    origin. =#
+    @testset "Floe across a periodic edge at a wall on $backend with $FT" for
+            backend in test_backends(), FT in (Float64, Float32)
+        grid = RegRectilinearGrid(FT; x0 = 0.0, xf = 1e4, y0 = 0.0, yf = 1e4, Δx = 1e3,
+            Δy = 1e3)
+        domain = _wall_test_domains(FT, grid).north_south
+        fs = FloeSettings(FT; min_floe_area = 0)
+        # A trapezoid pushed into the north wall, starting at x = x0, as in the CPU test
+        function wall_contacts_and_forces(x0)
+            ring = [[x0, 8.5e3], [x0 + 2e3, 8.5e3], [x0 + 2e3, 1.05e4], [x0, 1.02e4],
+                [x0, 8.5e3]]
+            floes = StructArray([Floe{FT}([[FT.(p) for p in ring]], FT(0.5);
+                floe_settings = fs, rng = Xoshiro(1))])
+            Subzero.add_ghosts!(floes, domain)
+            fwf = Subzero.FixedWidthFloes(floes)
+            dev = Subzero.adapt(backend, fwf)
+            contacts, _ = Subzero.find_wall_contacts!(dev, domain, backend)
+            contacts = Subzero.adapt(Array, contacts)
+            n, remove, forces = _host_wall_interactions(fwf, contacts, domain,
+                Constants{FT}(), _max_overlap(FT))
+            return length(floes), contacts, n, remove, forces.force[1, 1:n[1], :]
+        end
+        n_middle, contacts_middle, n_f_middle, remove_middle, force_middle =
+            wall_contacts_and_forces(4e3)
+        n_edge, contacts_edge, n_f_edge, remove_edge, force_edge =
+            wall_contacts_and_forces(9e3)
+        @test (n_middle, n_edge) == (1, 2)  # only the floe across the edge has a ghost
+        @test contacts_middle == contacts_edge == Int32[1 -1]
+        @test n_f_middle == n_f_edge == [1]
+        @test !remove_middle[1] && !remove_edge[1]
+        @test force_edge ≈ force_middle
+        @test force_middle[1, 2] < 0  # the wall pushes the floe south
     end
 
     #= `find_wall_contacts!` on each backend, against the per-floe function on the CPU. Its
@@ -310,10 +353,10 @@ each floe: bit for bit with Float64 floes.
         _, ws = Subzero.floe_floe_interactions!(dev, view(pairs, 1:0, :), consts, Δt,
             FT(CollisionSettings().floe_floe_max_overlap), backend)
         @test length(ws.n_forces) == 4 * Subzero.capacity(dev)
-        #= A floe and a wall whose overlap can't be computed: a narrow floe across the north
-        wall, from inside the domain to beyond the wall's far side, so that the normal force
-        has no direction (see the bar across a floe in `test_device_collisions.jl`). With a
-        `max_overlap` of 1, so that the floe isn't removed first. The error names it. =#
+        #= A floe and a wall whose force has no direction: a narrow floe across the north
+        wall, from inside the domain to beyond the wall's far side (see the bar across a floe
+        in `test_device_collisions.jl`). The force is zero. With a `max_overlap` of 1, so
+        that the floe isn't removed. =#
         grid = RegRectilinearGrid(FT; x0 = 0.0, xf = 1e4, y0 = 0.0, yf = 1e4, Δx = 1e3,
             Δy = 1e3)
         walls = _wall_test_domains(FT, grid).collision
@@ -323,13 +366,10 @@ each floe: bit for bit with Float64 floes.
         dev = Subzero.adapt(backend, Subzero.FixedWidthFloes(floes))
         contacts, _ = Subzero.find_wall_contacts!(dev, walls, backend)
         @test Subzero.adapt(Array, contacts) == Int32[1 -1]
-        err = try
-            Subzero.floe_domain_interactions!(dev, contacts, walls, consts, Δt, FT(1), backend)
-            nothing
-        catch e
-            e
-        end
-        @test err isa ErrorException && occursin("floes and walls (i, -w)", err.msg) &&
-            occursin("(1, -1)", err.msg)
+        results, _ = Subzero.floe_domain_interactions!(dev, contacts, walls, consts, Δt,
+            FT(1), backend)
+        @test collect(Subzero.adapt(Array, results.n_forces)) == [1]
+        @test collect(Subzero.adapt(Array, results.remove)) == [false]
+        @test all(iszero, Subzero.adapt(Array, results.forces.force)[1, 1, :])
     end
 end

@@ -1803,7 +1803,8 @@ end
 Find the floes `i` that may touch a wall `w` (1 to 4: north, south, east, west), on
 `backend`: those whose bounding circle reaches past the wall's edge, in the order in which
 `floe_domain_interaction!` checks the walls. Periodic boundaries are left out: floes pass
-through them as ghosts, so touching one does nothing.
+through them as ghosts, so touching one does nothing. Ghosts are left out too, as in
+`floe_domain_interaction!`: their parents' contacts with the walls already include theirs.
 Moving boundaries and topography aren't ported to the device yet: a domain with them throws
 an `ArgumentError`.
 
@@ -1846,6 +1847,11 @@ end
 contacts are stored from row `row + 1` of `contacts` (not with `contacts = nothing`). Returns
 their number. =#
 @inline function _wall_contacts!(contacts, floes::FixedWidthFloes, i, kinds, vals, row)
+    #= Only floes that aren't ghosts touch the walls. A ghost exists only through a periodic
+    boundary, and the other walls' polygons reach past the domain's corners, so both the
+    ghost and its parent overlap them by the same area, which would give the parent twice
+    the force (see `floe_domain_interaction!`). =#
+    floes.ghost_id[i] != 0 && return Int32(0)
     cx, cy, r = floes.centroid[i, 1], floes.centroid[i, 2], floes.rmax[i]
     n = Int32(0)
     for w in 1:4
