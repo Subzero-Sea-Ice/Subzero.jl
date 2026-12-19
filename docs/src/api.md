@@ -137,6 +137,7 @@ update_boundaries!
 add_ghosts!
 GhostWorkspace
 find_collision_pairs!
+floe_floe_interactions!
 ```
 
 ### Coupling Methods
@@ -189,6 +190,7 @@ calc_strain!
 ### Kernel Methods
 ```@docs
 launch_per_floe!
+launch_per_index!
 per_floe_kernel!
 ```
 

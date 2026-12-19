@@ -3,7 +3,8 @@ The collision forces between two floes on the device (the `floe_floe_interaction
 a `FixedWidthFloes`, and the functions it calls) against the CPU functions that
 `floe_floe_interaction!` calls for a StructArray of floes: bit for bit with Float64 floes,
 and approximately with Float32 floes, for which the CPU functions compute the intersection
-points, and some steps of the clipping, in Float64.
+points, and some steps of the clipping, in Float64. Then the forces of every pair that may
+collide, in a kernel (`floe_floe_interactions!`).
 =#
 @testset "Device collision forces" begin
     Δt = 10
@@ -249,58 +250,300 @@ points, and some steps of the clipping, in Float64.
             GOG.CLIP_TOO_SMALL
     end
 
-    # Kernels: one thread per pair, against the same function called on the CPU without a kernel
-    function _pair_forces_kernel!(k, floes, pairs, ws, out, results, consts, Δt, max_overlap)
-        n, fuse = Subzero.floe_floe_interaction!(Subzero.PairForces(out, k),
-            Subzero.CollisionWorkspace(ws, k), floes, pairs[k, 1], pairs[k, 2], consts, Δt,
-            max_overlap)
-        results[k, 1] = n
-        results[k, 2] = fuse
-        return
-    end
-    #= With Float32 floes, the kernel doesn't compute in Float64. Checked without compiling
-    it with POCL, which takes minutes (see `_kernel_computes_in_float64`). =#
-    @testset "No Float64 maths in the kernel with Float32" begin
-        FT = Float32
+    #= The forces go to row `out.k` of the output and the scratch memory is row `ws.k` of the
+    workspace, which can differ: `floe_floe_interactions!` reuses the workspace's rows for
+    batch after batch, while each pair has its own output row. The output starts as NaN, so
+    that a write to another row shows. =#
+    @testset "Output and workspace rows that differ" begin
+        FT = Float64
         floes = _collision_test_floes(FT)
+        consts, max_overlap = Constants{FT}(), _max_overlap(FT)
         fwf = Subzero.FixedWidthFloes(floes)
-        pairs = Int32.(reduce(vcat, [[i j] for (i, j) in _test_pairs(length(floes))]))
-        npairs = size(pairs, 1)
-        args = (fwf, pairs, _buffers(fwf, npairs)..., zeros(Int32, npairs, 2), Constants{FT}(),
-            Δt, _max_overlap(FT))
-        @test !_kernel_computes_in_float64(() ->
-            _gog_launch!(_pair_forces_kernel!, Subzero.KernelAbstractions.CPU(), npairs, args...))
+        pairs = _test_pairs(length(floes))
+        # a pair with several forces, computed with the same row for both
+        ws, out = _buffers(fwf, 1)
+        counts = [first(_pair_run(out, ws, fwf, 1, i, j, consts, max_overlap))
+            for (i, j) in pairs]
+        i, j = pairs[argmax(counts)]
+        n = maximum(counts)
+        @test n > 1
+        _pair_run(out, ws, fwf, 1, i, j, consts, max_overlap)
+        ref, ref_Δl = _device_rows(out, 1, n), ws.Δl[1, 1:n]
+        # output row 3 of 4, workspace row 2 of 3
+        ws, out = _buffers(fwf, 3)
+        out = Subzero.PairForces(FT, 4, size(out.force, 2))
+        foreach(a -> fill!(a, NaN), (out.force, out.point, out.overlap))
+        fill!(ws.Δl, NaN)
+        result = Subzero.floe_floe_interaction!(Subzero.PairForces(out, 3),
+            Subzero.CollisionWorkspace(ws, 2), fwf, i, j, consts, Δt, max_overlap)
+        @test result == (n, false)
+        @test isequal(_device_rows(out, 3, n), ref)
+        @test isequal(ws.Δl[2, 1:n], ref_Δl)
+        # nothing was written to the other rows
+        @test all(isnan, out.force[[1, 2, 4], :, :])
+        @test all(isnan, out.point[[1, 2, 4], :, :])
+        @test all(isnan, out.overlap[[1, 2, 4], :])
+        @test all(isnan, ws.Δl[[1, 3], :])
     end
 
-    #= Float64 on the CPU backend and the GPUs, Float32 on the GPUs only: POCL takes minutes
-    to compile this kernel. JLBackend compiles with POCL too, without reusing CPU()'s compile,
-    so it doesn't run it. With Float32, the kernel's maths is checked above, without
-    compiling it. =#
+    #= The floes for `floe_floe_interactions!`, with the pairs that may collide: the floes above
+    with real shapes (with ids, which the CPU's choice of pairs uses; without the 20 synthetic
+    polygons, for which the overlap of 3 pairs can't be computed, see "Pairs that can't be
+    computed" below), and the ghost test floes with long floes
+    (`_collision_pair_test_floes`), many of which overlap, with their ghosts in a domain that
+    is periodic in both directions. Without the last two of those floes, the long floe across
+    the north boundary and its small floe: it crosses the long floe across the east boundary,
+    and the normals of their overlap cancel out, so its force has no direction and
+    `floe_floe_interactions!` throws an error (tested separately below). =#
+    function _interaction_test_cases(::Type{FT}) where FT
+        grid = RegRectilinearGrid(FT; x0 = 0.0, xf = 1e4, y0 = 0.0, yf = 1e4, Δx = 1e3,
+            Δy = 1e3)
+        domain = Domain(; north = PeriodicBoundary(North, FT; grid),
+            south = PeriodicBoundary(South, FT; grid), east = PeriodicBoundary(East, FT; grid),
+            west = PeriodicBoundary(West, FT; grid))
+        overlapping = _collision_test_floes(FT)[1:(end - 20)]
+        overlapping.id .= eachindex(overlapping)
+        ghosted = _collision_pair_test_floes(FT)[1:(end - 2)]
+        Subzero.add_ghosts!(ghosted, domain)
+        return [floes => first(_cpu_collision_pairs(floes)) for floes in (overlapping, ghosted)]
+    end
+
+    # The pairs as an n × 2 array, like those of find_collision_pairs!
+    _pair_matrix(pairs) = Int32[p[k] for p in pairs, k in 1:2]
+
+    #= The results of `floe_floe_interactions!` for the pairs, from its per-pair function
+    called on the CPU without a kernel, with room for the real floe shapes =#
+    function _host_interactions(fwf, pairs, consts, max_overlap)
+        ws = Subzero.FloeFloeInteractionWorkspace(fwf; batch_size = 1,
+            max_pairs = size(pairs, 1), max_ipoints = 64, max_regions = 8)
+        for p in axes(pairs, 1)
+            Subzero._pair_interaction!(fwf, 1, 1, ws.ids, p, pairs, ws.collision, ws.forces,
+                ws.n_forces, ws.fuse, consts, Δt, max_overlap)
+        end
+        return ws.n_forces, ws.fuse, ws.forces
+    end
+
+    #= The forces of every pair, from `floe_floe_interactions!`'s per-pair function called on
+    the CPU without a kernel, against `floe_floe_interaction!` for a StructArray of floes,
+    which `timestep_collisions!` calls for each pair: bit for bit with Float64. Where the CPU
+    function throws an error, the device function must return `GOG.CLIP_FAILED`. =#
+    @testset "Forces of every pair against floe_floe_interaction! with Float64" begin
+        FT = Float64
+        consts, max_overlap = Constants{FT}(), _max_overlap(FT)
+        different = Tuple{Int, Int}[]
+        n_pairs, n_forces, n_fuse, n_failed, n_ghost_forces = 0, 0, 0, 0, 0
+        for (floes, pairs) in _interaction_test_cases(FT)
+            fwf = Subzero.FixedWidthFloes(floes)
+            dev_n, dev_fuse, dev_forces = _host_interactions(fwf, _pair_matrix(pairs), consts,
+                max_overlap)
+            for (p, (i, j)) in enumerate(pairs)
+                n, fuse = dev_n[p], dev_fuse[p]
+                cpu_floes = deepcopy(floes[[i, j]])
+                cpu_failed = try
+                    Subzero.floe_floe_interaction!(Subzero.get_floe(cpu_floes, 1), 1,
+                        Subzero.get_floe(cpu_floes, 2), 2, consts, Δt, max_overlap)
+                    false
+                catch
+                    true
+                end
+                n_pairs += 1
+                if cpu_failed || n < 0
+                    n_failed += 1
+                    cpu_failed && n == GOG.CLIP_FAILED || push!(different, (i, j))
+                    continue
+                end
+                # floe_floe_interaction! leaves out forces that are zero
+                inters = cpu_floes.interactions[1][1:cpu_floes.num_inters[1], :]
+                kept = [r for r in 1:n if dev_forces.force[p, r, 1] != 0 ||
+                    dev_forces.force[p, r, 2] != 0]
+                # floe 2 is j (some floes are marked to fuse already)
+                (2 in cpu_floes.status[1].fuse_idx) == fuse &&
+                    isequal(inters[:, Subzero.xforce:Subzero.yforce], dev_forces.force[p, kept, :]) &&
+                    isequal(inters[:, Subzero.xpoint:Subzero.ypoint], dev_forces.point[p, kept, :]) &&
+                    isequal(inters[:, Subzero.overlap], dev_forces.overlap[p, kept]) ||
+                    push!(different, (i, j))
+                n_forces += length(kept)
+                n_fuse += fuse
+                n_ghost_forces += (floes.ghost_id[i] != 0 || floes.ghost_id[j] != 0) * length(kept)
+            end
+        end
+        @test isempty(different)
+        # The test covers many pairs, forces, pairs that fuse, and forces with ghosts
+        @test n_pairs > 500
+        @test n_forces > 300
+        @test n_fuse > 10
+        @test n_ghost_forces > 10
+        @test n_failed == 0
+    end
+
+    #= `floe_floe_interactions!` with Float32 floes doesn't compute in Float64. Checked without
+    compiling its kernel with POCL, which takes minutes (see `_kernel_computes_in_float64`). =#
+    @testset "No Float64 maths in floe_floe_interactions! with Float32" begin
+        FT = Float32
+        floes, pairs = first(_interaction_test_cases(FT))
+        fwf = Subzero.FixedWidthFloes(floes)
+        @test !_kernel_computes_in_float64(() -> Subzero.floe_floe_interactions!(fwf,
+            view(_pair_matrix(pairs), :, :), Constants{FT}(), Δt, _max_overlap(FT),
+            Subzero.KernelAbstractions.CPU()))
+    end
+
+    #= The host code of `floe_floe_interactions!` on each backend's arrays, without launching
+    the kernel, which JLBackend doesn't compile (see below): so that GPU arrays are tested on CI
+    too, where JLArrays refuses what GPU arrays can't do, such as indexing single elements. =#
+    @testset "Workspace of floe_floe_interactions! on $backend" for backend in test_backends()
+        FT = Float64
+        few = Subzero.adapt(backend, Subzero.FixedWidthFloes(_ghost_test_floes(FT)[1:20]))
+        many = Subzero.adapt(backend, Subzero.FixedWidthFloes(_collision_test_floes(FT)[1:4]))
+        @test size(few.poly, 2) < size(many.poly, 2)
+        ws = Subzero.FloeFloeInteractionWorkspace(many; batch_size = 8, max_pairs = 10)
+        @test ws.n_forces isa typeof(many.num_ghosts)
+        @test Array(ws.ids) == 1:10
+        # more room for forces keeps those of the first pairs
+        f = rand(FT, size(ws.forces.force))
+        copyto!(ws.forces.force, f)
+        Subzero._resize_forces!(ws, 5, 8)
+        @test Subzero.max_forces(ws.forces) == 8
+        @test Array(ws.forces.force)[1:5, 1:4, :] == f[1:5, :, :]
+        # more pairs than room: the same workspace, with room for 25% more
+        @test Subzero._floe_floe_interaction_workspace(ws, many, 100) === ws
+        @test length(ws.n_forces) == 125
+        @test Array(ws.ids) == 1:125
+        # floes with fewer points: the same workspace
+        @test Subzero._floe_floe_interaction_workspace(ws, few, 10) === ws
+        # floes with more points: a new one, with the batch size and room of the old one
+        old = Subzero.FloeFloeInteractionWorkspace(few; batch_size = 8, max_ipoints = 32,
+            max_regions = 6)
+        Subzero._resize_forces!(old, 0, 9)
+        new = Subzero._floe_floe_interaction_workspace(old, many, 10)
+        @test new !== old
+        @test size(new.collision.moved, 2) == size(many.poly, 2)
+        @test Subzero._nrows(new.collision) == 8
+        @test Subzero._room(new.collision) == (32, 6)
+        @test Subzero._room(new.retry) == (64, 12)
+        @test Subzero.max_forces(new.forces) == 9
+        # floes on another backend: a new one on theirs
+        host = Subzero.FixedWidthFloes(_ghost_test_floes(FT)[1:20])
+        other = backend isa typeof(Subzero.KernelAbstractions.CPU()) ? Subzero.adapt(
+            JLArrays.JLBackend(), host) : host
+        moved = Subzero._floe_floe_interaction_workspace(ws, other, 10)
+        @test moved.n_forces isa typeof(other.num_ghosts)
+        @test Subzero._nrows(moved.collision) == 8
+        # the numbers of forces to the host, and the pairs that need more room to the device
+        n = Int32[0, GOG.CLIP_TOO_SMALL, 2, GOG.CLIP_TOO_SMALL, GOG.CLIP_FAILED]
+        copyto!(ws.n_forces, 1, n, 1, length(n))
+        Subzero._check_pairs!(ws, length(n), backend)
+        @test ws.host_n_forces[1:length(n)] == n
+        @test Subzero._retry_ids!(ws, length(n)) == 2
+        @test Array(ws.retry_ids)[1:2] == [2, 4]
+        # the pairs: the matrix of a view of its first rows as it is, other arrays copied
+        m = Subzero.adapt(backend, Int32[1 2; 3 4; 5 6])
+        @test Subzero._pair_matrix(view(m, 1:2, :)) === m
+        for other in (view(m, 2:3, :), Subzero.adapt(backend, [1 2; 3 4]))
+            got = Subzero._pair_matrix(other)
+            @test got isa typeof(m)
+            @test Array(got) == collect(Subzero.adapt(Array, other))
+        end
+    end
+
+    #= `floe_floe_interactions!` on each backend, against its per-pair function called on
+    the CPU without a kernel: in batches smaller than the number of pairs, and with so
+    little room per pair that most pairs are computed again with more room, also in small
+    batches. Float64 on the CPU backend and the GPUs, Float32 on the GPUs only: POCL takes
+    minutes to compile this kernel. JLBackend compiles with POCL too, without reusing
+    CPU()'s compile, so it doesn't run it. With Float32, the kernel's maths is checked
+    above, without compiling it. Every call uses the same compiled kernel, also with other
+    types of `Δt` and `pairs`. =#
     _kernel_float_types(backend) =
         backend isa JLArrays.JLBackend ? () :
         backend isa typeof(Subzero.KernelAbstractions.CPU()) ? (Float64,) : (Float64, Float32)
-    @testset "Kernels on $backend with $FT" for backend in test_backends(),
+    @testset "floe_floe_interactions! on $backend with $FT" for backend in test_backends(),
             FT in _kernel_float_types(backend)
-        floes = _collision_test_floes(FT)
-        consts = Constants{FT}()
-        max_overlap = _max_overlap(FT)
-        fwf = Subzero.FixedWidthFloes(floes)
-        pairs = Int32.(reduce(vcat, [[i j] for (i, j) in _test_pairs(length(floes))]))
-        npairs = size(pairs, 1)
-        outputs() = (_buffers(fwf, npairs)..., zeros(Int32, npairs, 2))
-        ref = outputs()
-        for k in 1:npairs
-            _pair_forces_kernel!(k, fwf, pairs, ref..., consts, Δt, max_overlap)
+        consts, max_overlap = Constants{FT}(), _max_overlap(FT)
+        # the workspace of the floes with real shapes, which have more points than the others
+        previous = nothing
+        for (floes, cpu_pairs) in _interaction_test_cases(FT)
+            fwf = Subzero.FixedWidthFloes(floes)
+            dev = Subzero.adapt(backend, fwf)
+            pairs, _ = Subzero.find_collision_pairs!(dev, backend)
+            @test _device_pairs(pairs) == cpu_pairs
+            ref_n, ref_fuse, ref_forces = _host_interactions(fwf, _pair_matrix(cpu_pairs),
+                consts, max_overlap)
+            @test all(>=(0), ref_n)
+            #= The same results with a workspace for more points, which is kept, with Δt as a
+            float and with the pairs as a matrix of their own, which the kernel gets in the
+            same types as above (so these don't compile it again) =#
+            if !isnothing(previous)
+                @test size(previous.collision.moved, 2) > size(fwf.poly, 2)
+                own_pairs = Subzero.adapt(backend, _pair_matrix(cpu_pairs))
+                results, ws = Subzero.floe_floe_interactions!(dev, own_pairs, consts,
+                    Float64(Δt), max_overlap, backend; workspace = previous)
+                @test ws === previous
+                n = collect(Subzero.adapt(Array, results.n_forces))
+                forces = Subzero.adapt(Array, results.forces)
+                @test n == ref_n
+                @test collect(Subzero.adapt(Array, results.fuse)) == ref_fuse
+                @test isempty([p for p in eachindex(n) if !isequal(
+                    _device_rows(forces, p, n[p]), _device_rows(ref_forces, p, n[p]))])
+            end
+            for (batch_size, max_ipoints, max_regions) in ((7, 64, 8), (1024, 2, 1), (7, 2, 1))
+                workspace = Subzero.FloeFloeInteractionWorkspace(dev; batch_size, max_ipoints,
+                    max_regions)
+                # twice, so that the second call reuses the workspace that the first returned
+                for _ in 1:2
+                    results, workspace = Subzero.floe_floe_interactions!(dev, pairs, consts,
+                        Δt, max_overlap, backend; workspace)
+                    n = collect(Subzero.adapt(Array, results.n_forces))
+                    fuse = collect(Subzero.adapt(Array, results.fuse))
+                    forces = Subzero.adapt(Array, results.forces)
+                    @test n == ref_n
+                    @test fuse == ref_fuse
+                    # pairs whose forces differ from those on the CPU without a kernel
+                    @test isempty([p for p in eachindex(n) if !isequal(
+                        _device_rows(forces, p, n[p]), _device_rows(ref_forces, p, n[p]))])
+                end
+                # with little room, pairs were computed again and needed room for more forces
+                max_regions == 1 && @test Subzero.max_forces(workspace.forces) > 1
+                # the pairs computed again are in batches too
+                @test Subzero._nrows(workspace.retry) <= batch_size
+                previous = workspace
+            end
         end
-        @test all(>=(0), ref[3][:, 1])
-        dev = Subzero.adapt(backend, outputs())
-        _gog_launch!(_pair_forces_kernel!, backend, npairs, Subzero.adapt(backend, fwf),
-            Subzero.adapt(backend, pairs), dev..., consts, Δt, max_overlap)
-        got = Subzero.adapt(Array, dev)
-        # pairs whose results differ from those on the CPU without a kernel
-        different = [Tuple(pairs[k, :]) for k in 1:npairs if got[3][k, :] != ref[3][k, :] ||
-            !isequal(_device_rows(got[2], k, ref[3][k, 1]), _device_rows(ref[2], k, ref[3][k, 1]))]
-        @test isempty(different)
-        @test sum(ref[3][:, 1]) > 50
+        #= Pairs that can't be computed: the floes above with the synthetic polygons, among
+        which are 3 such pairs, as on the CPU (see the test against floe_floe_interaction!).
+        The error lists them. =#
+        floes = _collision_test_floes(FT)
+        fwf = Subzero.FixedWidthFloes(floes)
+        dev = Subzero.adapt(backend, fwf)
+        pairs, _ = Subzero.find_collision_pairs!(dev, backend)
+        host_pairs = Subzero.adapt(Array, pairs)
+        ref_n = first(_host_interactions(fwf, host_pairs, consts, max_overlap))
+        failed = [(Int(host_pairs[p, 1]), Int(host_pairs[p, 2])) for p in eachindex(ref_n)
+            if ref_n[p] == GOG.CLIP_FAILED]
+        @test length(failed) == 3
+        err = try
+            Subzero.floe_floe_interactions!(dev, pairs, consts, Δt, max_overlap, backend)
+            nothing
+        catch e
+            e
+        end
+        @test err isa ErrorException && occursin("of 3 pairs", err.msg) &&
+            occursin(string(failed), err.msg)
+        #= A pair whose overlap can't be computed: a narrow floe across a wider one (see "No
+        force direction" above) =#
+        square = [(0.0, 0.0), (1000.0, 0.0), (1000.0, 1000.0), (0.0, 1000.0)]
+        bar = [(-200.0, 400.0), (1200.0, 400.0), (1200.0, 600.0), (-200.0, 600.0)]
+        fs = FloeSettings(FT; min_floe_area = 0)
+        floes = StructArray([Floe{FT}([[[FT(x), FT(y)] for (x, y) in [p; [p[1]]]]], FT(0.5);
+            floe_settings = fs, rng = Xoshiro(1)) for p in (square, bar)])
+        dev = Subzero.adapt(backend, Subzero.FixedWidthFloes(floes))
+        pairs, _ = Subzero.find_collision_pairs!(dev, backend)
+        @test size(pairs, 1) == 1
+        @test_throws ErrorException Subzero.floe_floe_interactions!(dev, pairs, consts, Δt,
+            FT(1), backend)
+        # No pairs
+        results, ws = Subzero.floe_floe_interactions!(dev, view(pairs, 1:0, :), consts, Δt,
+            max_overlap, backend)
+        @test isempty(results.n_forces)
+        @test ws isa Subzero.FloeFloeInteractionWorkspace
     end
 end
