@@ -1933,12 +1933,11 @@ CPU, so the totals can differ in the last bits.
 
 #=
 Memory for `gather_interactions!`, on the floes' device: for each floe, the number of its rows
-(`rows`); the keys of the pairs, sorted by
-their second floe (`keys`, with room for `length(keys)` pairs: the keys after those of the
-pairs are `typemax(Int64)`, so that they stay at the end, and the sort always sorts the same
-number of keys); and AcceleratedKernels' scratch memory for the sort and for the largest
-number of rows. Make it once and pass it to `gather_interactions!`, so that it doesn't
-allocate device memory.
+(`rows`); the keys of the pairs, sorted by their second floe (`keys`, with room for more keys
+than there are pairs: the keys after those of the pairs are `typemax(Int64)`, so that they
+stay at the end, and the sort always sorts the same number of keys); and AcceleratedKernels'
+scratch memory for the sort and for the largest number of rows. Make it once and pass it to
+`gather_interactions!`, so that it doesn't allocate device memory.
 =#
 struct GatherWorkspace{IT1, KT1, SW, RW}
     rows::IT1
@@ -2009,7 +2008,9 @@ function gather_interactions!(floes::FixedWidthFloes, pairs, pair_results, wall_
     launch_per_index!(_write_pair_key!, backend, floes, length(ws.keys), pair_forces.contacts,
         npairs, ws.keys)
     AK.sort!(ws.keys; workspace = ws.sort)
-    # the spare rows count no rows, so that the largest count is that of a floe in use
+    #= the kernel counts only the floes in use: the counts of the spare floes (after `n_floes`)
+    must be zero, and not left from an earlier call, so that the largest count is that of a
+    floe in use =#
     fill!(ws.rows, 0)
     launch_per_floe!(_count_rows!, backend, floes, pair_forces, wall_forces, ws.keys, ws.rows)
     #= TODO: this waits for the kernels and copies the largest count to the host, once per
@@ -2040,12 +2041,12 @@ function _gather_workspace(workspace, floes, npairs)
 end
 
 #= A copy of `floes` that shares all of its arrays except `interactions`, which has room for
-`n` rows per floe, with the rows of `floes` and zeros after them =#
+`n` rows per floe, all zero. The old rows aren't copied: `gather_interactions!` writes all of
+the rows again. =#
 function _with_interaction_rows(floes::FixedWidthFloes, n)
     old = floes.interactions
     interactions = similar(old, size(old, 1), n, size(old, 3))
     fill!(interactions, 0)
-    view(interactions, :, 1:size(old, 2), :) .= old
     fields = ntuple(Val(fieldcount(typeof(floes)))) do k
         fieldname(typeof(floes), k) === :interactions ? interactions : getfield(floes, k)
     end

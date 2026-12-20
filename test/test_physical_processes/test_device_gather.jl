@@ -11,7 +11,8 @@ thread, given the same forces. Two references:
 On the CPU backends, the results are the same bit for bit, except the totals of floes with 16
 rows or more: `timestep_collisions!` adds them with `sum`, which adds 16 values or more with
 SIMD, in an order that depends on the CPU. On GPUs, the torques and totals are compared with a
-tolerance, because GPU compilers may fuse multiplications and additions.
+tolerance, because GPU compilers may fuse multiplications and additions; and in the second
+test, the rows and overlaps too, because the GPU computes the forces itself.
 =#
 
 #= The rows, `overarea`, torques and totals that `timestep_collisions!` (on one thread) gives
