@@ -1304,7 +1304,7 @@ contacts are computed in batches of that size, one kernel launch per batch, whic
 rows. Kernels launched from the same task run in order, so a batch doesn't start before the
 previous one has finished with the rows. The results (the forces, their number, and a flag:
 whether the floes should fuse, or the floe should be removed) are small and have a row per
-contact, because the next step needs all of them.
+contact, because the next step, `gather_interactions!`, needs all of them.
 
 A contact can need more room than a row has (`GOG.CLIP_TOO_SMALL`): more intersection points,
 overlap regions or forces. The CPU code can't run out of room, as its arrays grow, so such
@@ -1498,7 +1498,8 @@ The collision forces of every pair of floes `(i, j)` in `pairs`, on `backend`: f
 the forces on floe `i` from floe `j`, as [`floe_floe_interaction!`](@ref) computes them for one
 pair, or whether the floes should fuse. `pairs` are the pairs that
 [`find_collision_pairs!`](@ref) returns, an `n × 2` array on the device. With those pairs,
-these are the forces that `timestep_collisions!` computes before it adds them to the floes.
+these are the forces that `timestep_collisions!` computes before it adds them to the floes;
+[`gather_interactions!`](@ref) adds them to the floes.
 
 Returns the results and the workspace that holds them. The results are a NamedTuple:
 - `forces`: a `PairForces`, in which the forces of pair `k` are in row `k`, including forces
@@ -1544,7 +1545,7 @@ whether the floe should be removed: because it overlaps the wall too much, or ov
 `OpenBoundary` at all. `contacts` are those that [`find_wall_contacts!`](@ref) returns, an
 `n × 2` array on the device. With those contacts, these are the forces from the walls that
 `timestep_collisions!` computes (in `floe_domain_interaction!`) before it adds them to the
-floes.
+floes; [`gather_interactions!`](@ref) adds them to the floes.
 
 Returns the results and the workspace that holds them, as `floe_floe_interactions!`, with
 `remove` in place of `fuse`: whether the floe should be removed. Use a workspace other than
@@ -1903,14 +1904,20 @@ Each floe's thread finds its rows itself:
   in order of k. A binary search finds them too.
 The steps:
 1. `_write_pair_key!`: the keys of the pairs, which AcceleratedKernels then sorts.
-2. `_count_own_rows!`: per floe, the number of its own and opposite rows.
-3. `_count_rows!`: per floe, the number of all of its rows, with those of its ghosts for a
-   parent. The host takes the largest, and makes `interactions` larger if it has room for
-   fewer rows per floe.
-4. `_gather_own_rows!`: per floe, write its own and opposite rows, `num_inters` and
-   `overarea`.
-5. `_gather_ghost_rows!`: per parent floe, add its ghosts' rows, then compute the torques and
-   totals. It needs the ghosts' rows from step 4, so it's a separate kernel.
+2. `_count_rows!`: per floe, the number of all of its rows: its own and opposite rows, and for
+   a parent those of its ghosts too, which it counts itself (a parent has at most 3 ghosts).
+   The host takes the largest, and makes `interactions` larger if it has room for fewer rows
+   per floe.
+3. `_gather_own_rows!`: per floe, write its own and opposite rows, `num_inters` and
+   `overarea`. Counting and writing go through the same loop (`_own_rows!`), so that they
+   find the same rows.
+4. `_gather_ghost_rows!`: per parent floe, add its ghosts' rows, then compute the torques and
+   totals. It needs the ghosts' rows from step 3, so it's a separate kernel.
+
+The contacts must be in the order in which `find_collision_pairs!` and `find_wall_contacts!`
+return them: the pairs (i, j) in order of i and then of j, and the contacts (i, -w) with the
+walls in order of i and then of w. The binary searches need the order of i, and the rows of a
+floe follow the order of its contacts, which must be that of `timestep_collisions!`.
 
 The totals are added up in order of the rows. `timestep_collisions!` adds them with `sum`,
 which adds in order for fewer than 16 values, so the totals of floes with up to 15 rows are the
@@ -1919,8 +1926,8 @@ CPU, so the totals can differ in the last bits.
 =#
 
 #=
-Memory for `gather_interactions!`, on the floes' device: for each floe, the number of its own
-and opposite rows (`own`) and of all of its rows (`rows`); the keys of the pairs, sorted by
+Memory for `gather_interactions!`, on the floes' device: for each floe, the number of its rows
+(`rows`); the keys of the pairs, sorted by
 their second floe (`keys`, with room for `length(keys)` pairs: the keys after those of the
 pairs are `typemax(Int64)`, so that they stay at the end, and the sort always sorts the same
 number of keys); and AcceleratedKernels' scratch memory for the sort and for the largest
@@ -1928,7 +1935,6 @@ number of rows. Make it once and pass it to `gather_interactions!`, so that it d
 allocate device memory.
 =#
 struct GatherWorkspace{IT1, KT1, SW, RW}
-    own::IT1
     rows::IT1
     keys::KT1
     sort::SW
@@ -1936,12 +1942,11 @@ struct GatherWorkspace{IT1, KT1, SW, RW}
 end
 
 function GatherWorkspace(floes::FixedWidthFloes; max_pairs = 2 * capacity(floes))
-    own = similar(floes.num_ghosts)
-    rows = similar(own)
-    keys = similar(own, Int64, max(max_pairs, 1))
+    rows = similar(floes.num_ghosts)
+    keys = similar(rows, Int64, max(max_pairs, 1))
     sort = AK.workspace(AK.sort!, keys)
     reduce = AK.workspace(AK.reduce, max, rows; init = Int32(0))
-    return GatherWorkspace(own, rows, keys, sort, reduce)
+    return GatherWorkspace(rows, keys, sort, reduce)
 end
 
 """
@@ -1952,7 +1957,7 @@ Add the collision forces of the pairs of floes and of the floes and walls to the
 `backend`, as `timestep_collisions!` adds those it computes. `pairs` and `pair_results` are
 what [`find_collision_pairs!`](@ref) and [`floe_floe_interactions!`](@ref) return, and
 `wall_contacts` and `wall_results` what [`find_wall_contacts!`](@ref) and
-[`floe_domain_interactions!`](@ref) return. Each floe gets:
+[`floe_domain_interactions!`](@ref) return, in that order (see the arguments). Each floe gets:
 - `interactions`: a row for each force that isn't zero. These are, in this order, the forces of
     its pairs `(i, j)`, of its contacts with the walls, the forces of the pairs `(k, i)` with the
     opposite sign, and for a parent floe, the rows of its ghosts, with their points moved to
@@ -1978,11 +1983,11 @@ host.
 
 ## _Positional arguments_
 - `floes::FixedWidthFloes`: the floes, on `backend`
-- `pairs::AbstractMatrix{<:Integer}`: the pairs of floes, one per row, in order of the first
-    floe, on `backend`
+- `pairs::AbstractMatrix{<:Integer}`: the pairs of floes `(i, j)`, one per row, on `backend`,
+    in order of `i` and then of `j`, as `find_collision_pairs!` returns them
 - `pair_results`: the forces of the pairs, from `floe_floe_interactions!`
-- `wall_contacts::AbstractMatrix{<:Integer}`: the floes and walls, one per row, in order of the
-    floe, on `backend`
+- `wall_contacts::AbstractMatrix{<:Integer}`: the floes and walls `(i, -w)`, one per row, on
+    `backend`, in order of `i` and then of `w`, as `find_wall_contacts!` returns them
 - `wall_results`: the forces of the floes and walls, from `floe_domain_interactions!`
 - `backend::KernelAbstractions.Backend`: backend to run the kernels on, e.g. `CPU()`
 """
@@ -1996,11 +2001,12 @@ function gather_interactions!(floes::FixedWidthFloes, pairs, pair_results, wall_
     launch_per_index!(_write_pair_key!, backend, floes, length(ws.keys), pair_forces.contacts,
         npairs, ws.keys)
     AK.sort!(ws.keys; workspace = ws.sort)
-    launch_per_floe!(_count_own_rows!, backend, floes, pair_forces, wall_forces, ws.keys,
-        ws.own)
     # the spare rows count no rows, so that the largest count is that of a floe in use
     fill!(ws.rows, 0)
-    launch_per_floe!(_count_rows!, backend, floes, ws.own, ws.rows)
+    launch_per_floe!(_count_rows!, backend, floes, pair_forces, wall_forces, ws.keys, ws.rows)
+    #= TODO: this waits for the kernels and copies the largest count to the host, once per
+    call, to make `interactions` larger if needed. That's fine while the floes are copied to
+    the device and back every timestep, but not once they stay on the device. =#
     max_rows = Int(AK.reduce(max, ws.rows; init = Int32(0), workspace = ws.reduce))
     if max_rows > size(floes.interactions, 2)
         # make room for the rows and 25% more
@@ -2014,8 +2020,8 @@ end
 #= The given workspace if it fits the capacity of floes, is on their backend, and has room for
 `npairs` pairs, else a new one =#
 function _gather_workspace(workspace, floes, npairs)
-    if isnothing(workspace) || length(workspace.own) != capacity(floes) ||
-            !(workspace.own isa typeof(floes.num_ghosts))
+    if isnothing(workspace) || length(workspace.rows) != capacity(floes) ||
+            !(workspace.rows isa typeof(floes.num_ghosts))
         return GatherWorkspace(floes; max_pairs = max(2 * capacity(floes),
             npairs + cld(npairs, 4)))
     end
@@ -2116,86 +2122,82 @@ end
 # Whether force r of contact p isn't zero: `add_interactions!` adds only those
 @inline _is_kept(f::PairForces, p, r) = f.force[p, r, 1] != 0 || f.force[p, r, 2] != 0
 
-# The number of forces of contact p that aren't zero
-@inline function _n_kept(c::_ContactForces, p)
-    n = 0
-    for r in 1:c.n_forces[p]
-        n += _is_kept(c.forces, p, r)
-    end
-    return n
-end
-
-# The number of floe i's own rows and opposite rows
-function _count_own_rows!(floes::FixedWidthFloes, i, pairs, walls, keys, own)
-    n = 0
+#= Go through floe i's own rows and opposite rows: write them to its rows (from the first) and
+add their overlaps to `area`, or, if `interactions` is `nothing`, only count them. Returns the
+number of rows and the area. Counting and writing use this one loop, so that they find the same
+rows. =#
+@inline function _own_rows!(interactions, floes::FixedWidthFloes{FT}, i, pairs, walls, keys,
+        area) where FT
+    row = 0
     for p in _contacts_of(pairs, i)
-        n += _n_kept(pairs, p)
+        row, area = _add_rows!(interactions, i, row, area, pairs, p, FT(pairs.contacts[p, 2]),
+            false)
     end
     for c in _contacts_of(walls, i)
-        n += _n_kept(walls, c)
+        row, area = _add_rows!(interactions, i, row, area, walls, c, FT(walls.contacts[c, 2]),
+            false)
     end
     for s in _keys_of(keys, i)
-        n += _n_kept(pairs, _key_pair(keys[s]))
+        p = _key_pair(keys[s])
+        row, area = _add_rows!(interactions, i, row, area, pairs, p, FT(pairs.contacts[p, 1]),
+            true)
     end
-    own[i] = n % Int32
+    return row, area
+end
+
+#= Add the forces of contact p that aren't zero to floe i's rows after `row`, as forces from
+floe or wall `idx`, with the opposite sign if `opposite`, and their overlaps to `area`; or only
+count them, if `a` is `nothing`. Returns the last row and the area. =#
+@inline function _add_rows!(a, i, row, area, c::_ContactForces, p, idx, opposite)
+    f = c.forces
+    for r in 1:c.n_forces[p]
+        _is_kept(f, p, r) || continue
+        row += 1
+        area += f.overlap[p, r]
+        _set_row!(a, i, row, idx, f, p, r, opposite)
+    end
+    return row, area
+end
+
+@inline _set_row!(::Nothing, i, row, idx, f::PairForces, p, r, opposite) = nothing
+@inline function _set_row!(a, i, row, idx, f::PairForces, p, r, opposite)
+    fx, fy = f.force[p, r, 1], f.force[p, r, 2]
+    a[i, row, Int(floeidx)] = idx
+    a[i, row, Int(xforce)] = opposite ? -fx : fx
+    a[i, row, Int(yforce)] = opposite ? -fy : fy
+    a[i, row, Int(xpoint)] = f.point[p, r, 1]
+    a[i, row, Int(ypoint)] = f.point[p, r, 2]
+    a[i, row, Int(torque)] = zero(fx)
+    a[i, row, Int(overlap)] = f.overlap[p, r]
     return
 end
 
-# The number of all of floe i's rows: with those of its ghosts if it's a parent
-function _count_rows!(floes::FixedWidthFloes, i, own, rows)
-    n = own[i]
+#= The number of all of floe i's rows: its own and opposite rows, and if it's a parent, those of
+its ghosts =#
+function _count_rows!(floes::FixedWidthFloes, i, pairs, walls, keys, rows)
+    area = zero(eltype(floes.overarea))
+    n, _ = _own_rows!(nothing, floes, i, pairs, walls, keys, area)
     if floes.ghost_id[i] == 0
         for k in 1:floes.num_ghosts[i]
-            n += own[floes.ghosts[i, k]]
+            m, _ = _own_rows!(nothing, floes, floes.ghosts[i, k], pairs, walls, keys, area)
+            n += m
         end
     end
-    rows[i] = n
+    rows[i] = n % Int32
     return
 end
 
 #= Write floe i's own rows and opposite rows, its `num_inters` and its `overarea`, and zero the
 rows after them =#
 function _gather_own_rows!(floes::FixedWidthFloes{FT}, i, pairs, walls, keys) where FT
-    row, area = 0, floes.overarea[i]
-    for p in _contacts_of(pairs, i)
-        row, area = _add_rows!(floes, i, row, area, pairs, p, FT(pairs.contacts[p, 2]), false)
-    end
-    for c in _contacts_of(walls, i)
-        row, area = _add_rows!(floes, i, row, area, walls, c, FT(walls.contacts[c, 2]), false)
-    end
-    for s in _keys_of(keys, i)
-        p = _key_pair(keys[s])
-        row, area = _add_rows!(floes, i, row, area, pairs, p, FT(pairs.contacts[p, 1]), true)
-    end
+    row, area = _own_rows!(floes.interactions, floes, i, pairs, walls, keys,
+        floes.overarea[i])
     floes.num_inters[i] = row % Int32
     floes.overarea[i] = area
     for c in 1:size(floes.interactions, 3), r in (row + 1):size(floes.interactions, 2)
         floes.interactions[i, r, c] = zero(FT)
     end
     return
-end
-
-#= Add the forces of contact p that aren't zero to floe i's rows after `row`, as forces from
-floe or wall `idx`, with the opposite sign if `opposite`, and their overlaps to `area`.
-Returns the last row and the area. =#
-@inline function _add_rows!(floes::FixedWidthFloes, i, row, area, c::_ContactForces, p, idx,
-        opposite)
-    f = c.forces
-    a = floes.interactions
-    for r in 1:c.n_forces[p]
-        _is_kept(f, p, r) || continue
-        row += 1
-        fx, fy = f.force[p, r, 1], f.force[p, r, 2]
-        a[i, row, Int(floeidx)] = idx
-        a[i, row, Int(xforce)] = opposite ? -fx : fx
-        a[i, row, Int(yforce)] = opposite ? -fy : fy
-        a[i, row, Int(xpoint)] = f.point[p, r, 1]
-        a[i, row, Int(ypoint)] = f.point[p, r, 2]
-        a[i, row, Int(torque)] = zero(fx)
-        a[i, row, Int(overlap)] = f.overlap[p, r]
-        area += f.overlap[p, r]
-    end
-    return row, area
 end
 
 #= Add the rows of parent floe i's ghosts to its rows, with their points moved to the parent

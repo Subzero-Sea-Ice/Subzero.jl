@@ -156,7 +156,9 @@ function _gather_test_domains(::Type{FT}) where FT
 end
 
 #= A large floe with 24 small floes along its edges, each overlapping it a little, so that it
-has 16 rows or more, in the middle of a domain of 1e4 by 1e4 =#
+has 16 rows or more, in the middle of a domain of 1e4 by 1e4; a small floe inside it, so that
+the two should fuse; and a floe that is mostly past the north wall, so that it should be
+removed =#
 function _crowded_floes(::Type{FT}) where FT
     floe_settings = FloeSettings(FT; min_floe_area = 0)
     rng = Xoshiro(5)
@@ -168,6 +170,8 @@ function _crowded_floes(::Type{FT}) where FT
             (6.8e3, t)
         push!(shapes, square(x, y, 4e2))
     end
+    push!(shapes, square(4.5e3, 4.5e3, 4e2))  # inside the large floe
+    push!(shapes, square(1e3, 1e4 - 50, 4e2))  # 87.5% past the north wall
     floes = StructArray([Floe{FT}(s, FT(0.5); floe_settings, rng) for s in shapes])
     floes.id .= eachindex(floes)
     return floes
@@ -331,7 +335,7 @@ _on(backend, contacts, results) = Subzero.adapt(backend, contacts),
         @test ws3 !== small && length(ws3.keys) >= size(pairs, 1)
         other = Subzero.adapt(backend, Subzero.FixedWidthFloes(floes; capacity = 100))
         _, ws4 = Subzero.gather_interactions!(other, contacts..., backend; workspace = ws)
-        @test ws4 !== ws && length(ws4.own) == 100
+        @test ws4 !== ws && length(ws4.rows) == 100
         # no floes: nothing to do
         none = Subzero.set_n_floes(dev, 0)
         @test Subzero.gather_interactions!(none, contacts..., backend; workspace = ws) ===
@@ -354,11 +358,14 @@ _on(backend, contacts, results) = Subzero.adapt(backend, contacts),
     #= The whole collision step without fusing and removing floes, against
     `timestep_collisions!`, with Float64: the pairs, the forces, the contacts with walls and
     their forces from the device's kernels, and the gather. On the backends that run the
-    collision force kernel (see `test_device_collisions.jl`). =#
+    collision force kernel (see `test_device_collisions.jl`). The cases have pairs that should
+    fuse, floes that should be removed at open and collision walls, which get no rows, and
+    floes with 16 rows or more. =#
     @testset "Collision forces against timestep_collisions! on $backend" for backend in
             filter(b -> !(b isa JLArrays.JLBackend), test_backends())
         FT = Float64
         consts, settings = Constants{FT}(), CollisionSettings(FT)
+        n_fuse, n_remove, n_remove_crowded, n_many = 0, 0, 0, 0
         for (name, floes, domain) in _gather_test_cases(FT)
             n = length(floes)
             n_init_floes = count(==(0), floes.ghost_id)
@@ -378,9 +385,18 @@ _on(backend, contacts, results) = Subzero.adapt(backend, contacts),
                 wall_results, backend)
             Subzero.KernelAbstractions.synchronize(backend)
             exact = _exact_backend(backend)
-            differing, _ = _gather_differences(Subzero.adapt(Array, got), expected; exact,
+            differing, many = _gather_differences(Subzero.adapt(Array, got), expected; exact,
                 approx_rows = !exact)
             @test (name, differing) == (name, Int[])
+            n_fuse += count(s -> s.tag == Subzero.fuse, expected.status)
+            removed = count(s -> s.tag == Subzero.remove, expected.status)
+            n_remove += removed
+            name == :crowded && (n_remove_crowded += removed)
+            n_many += many
         end
+        @test n_fuse > 0
+        @test n_remove_crowded > 0  # at a collision wall
+        @test n_remove > n_remove_crowded  # at an open wall
+        @test n_many > 0
     end
 end

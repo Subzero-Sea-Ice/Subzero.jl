@@ -124,7 +124,7 @@ end
 #= Function that launches every kernel of adding the collision forces to the floes, on floes
 with ghosts and walls, with forces computed on the host (see `test_device_gather.jl`) =#
 function _gather_run(FT, backend)
-    _, floes, domain = _gather_test_cases(FT)[2]
+    _, floes, domain = only(c for c in _gather_test_cases(FT) if first(c) == :mixed)
     fwf, pairs, pair_results, walls, wall_results = _host_contact_forces(floes, domain,
         Constants{FT}(), CollisionSettings(FT), 10)
     return () -> Subzero.gather_interactions!(fwf, pairs, pair_results, walls, wall_results,
