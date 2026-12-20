@@ -1882,8 +1882,13 @@ Adding the collision forces to the floes, on a device (`FixedWidthFloes`).
 
 `floe_floe_interactions!` and `floe_domain_interactions!` compute the forces of each pair of
 floes and of each floe and wall, with a row per contact. `gather_interactions!` adds them to
-the floes' `interactions`, in the order in which `timestep_collisions!` (on one thread) adds
-them, because the floes' totals are added up in that order. Floe i gets, in this order:
+the floes' `interactions`, in the order in which `timestep_collisions!` adds them, because the
+floes' totals are added up in that order. The results are those of `timestep_collisions!` on
+one thread, with any number of threads and on every backend. With several threads,
+`timestep_collisions!` gives other results when floes have ghosts, which change from run to
+run: which copies of two floes (a floe or one of its ghosts) get forces depends on which copy
+the threads reach first. This is a known limitation of the original, and
+`find_collision_pairs!` picks the pairs of one thread. Floe i gets, in this order:
 1. its own rows: the forces of its pairs (i, j), in order of j, then those of its contacts with
    the walls (north, south, east, west),
 2. the opposite rows: for each pair (k, i), in order of k, the forces on floe k with the
@@ -1955,7 +1960,8 @@ end
         wall_results, backend; workspace = nothing)
 
 Add the collision forces of the pairs of floes and of the floes and walls to the floes, on
-`backend`, as `timestep_collisions!` adds those it computes. `pairs` and `pair_results` are
+`backend`, as `timestep_collisions!` adds those it computes when it runs on one thread (with
+several threads, its results differ when floes have ghosts). `pairs` and `pair_results` are
 what [`find_collision_pairs!`](@ref) and [`floe_floe_interactions!`](@ref) return, and
 `wall_contacts` and `wall_results` what [`find_wall_contacts!`](@ref) and
 [`floe_domain_interactions!`](@ref) return, in that order (see the arguments). Each floe gets:
