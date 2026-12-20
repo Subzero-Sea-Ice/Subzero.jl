@@ -6,7 +6,8 @@ thread, given the same forces. Two references:
   the floes by a copy of `timestep_collisions!`'s loops, with `floe_floe_interaction!` and
   `floe_domain_interaction!` replaced by adding those forces (`_cpu_gather!`). This tests the
   gather on its own, on every backend, with Float64 and Float32.
-- `timestep_collisions!` itself, with the forces from the device's kernels, with Float64.
+- `timestep_collisions!` itself, on one thread (`_timestep_collisions_one_thread!`), with the
+  forces from the device's kernels, with Float64.
 On the CPU backends, the results are the same bit for bit, except the totals of floes with 16
 rows or more: `timestep_collisions!` adds them with `sum`, which adds 16 values or more with
 SIMD, in an order that depends on the CPU. On GPUs, the torques and totals are compared with a
@@ -77,6 +78,108 @@ function _cpu_gather!(floes, pairs, pair_n, pair_forces, walls, wall_n, wall_for
         floes.collision_trq[i] += sum(@view floes.interactions[i][1:k, Subzero.torque])
     end
     return floes
+end
+
+#= A copy of `timestep_collisions!` that runs on one thread, whatever the number of Julia
+threads: its first loop is a plain `for` loop instead of `Threads.@threads`, and needs no lock;
+the rest is the same.
+With several threads, `timestep_collisions!` gives other results when floes have ghosts, which
+change from run to run: of the pairs of copies of two floes (a floe or one of its ghosts with
+the other floe or one of its ghosts), the first to reach `collide_pairs` decides which of the
+others get forces, and with several threads, which is first depends on the threads. This is a
+known limitation of the original. The port must give the results of one thread, on every
+backend and with any number of threads. =#
+function _timestep_collisions_one_thread!(floes::StructArray{<:Floe{FT}}, n_init_floes,
+        domain, consts, Δt, collision_settings) where FT
+    collide_pairs = Dict{Tuple{Int, Int}, Tuple{Int, Int}}()
+    for i in eachindex(floes)
+        fill!(floes.collision_force[i], FT(0))
+        floes.collision_trq[i] = FT(0.0)
+        floes.num_inters[i] = 0
+        for j in i+1:length(floes)
+            id_pair, ghost_id_pair =
+                if floes.id[i] > floes.id[j]
+                    (floes.id[i], floes.id[j]), (floes.ghost_id[i], floes.ghost_id[j])
+                else
+                    (floes.id[j], floes.id[i]), (floes.ghost_id[j], floes.ghost_id[i])
+                end
+            if (id_pair[1] != id_pair[2]) && Subzero._potential_interaction(
+                floes.centroid[i], floes.centroid[j], floes.rmax[i], floes.rmax[j])
+                (g1, g2) = get!(collide_pairs, id_pair, ghost_id_pair)
+                if (
+                    (ghost_id_pair[1] == g1) && (ghost_id_pair[2] == g2) ||
+                    (ghost_id_pair[1] == g1) ⊻ (ghost_id_pair[2] == g2)
+                )
+                    Subzero.floe_floe_interaction!(Subzero.get_floe(floes, i), i,
+                        Subzero.get_floe(floes, j), j, consts, Δt,
+                        collision_settings.floe_floe_max_overlap)
+                end
+            end
+        end
+        Subzero.floe_domain_interaction!(Subzero.get_floe(floes, i), domain, consts, Δt,
+            collision_settings.floe_domain_max_overlap)
+    end
+    Subzero.update_boundaries!(domain, Δt)
+    for i in eachindex(floes)
+        if floes.status[i].tag == Subzero.fuse
+            for idx in floes.status[i].fuse_idx
+                floes.status[idx].tag = Subzero.fuse
+                push!(floes.status[idx].fuse_idx, i)
+            end
+        end
+        i_inters = floes.interactions[i]
+        if floes.num_inters[i] > 0
+            for inter_idx in 1:floes.num_inters[i]
+                j = i_inters[inter_idx, Subzero.floeidx]
+                if j <= length(floes) && j > i
+                    jidx = Int(j)
+                    Subzero.add_interactions!(1, Subzero.get_floe(floes, jidx), FT(i),
+                        i_inters[inter_idx:inter_idx, Subzero.xforce:Subzero.yforce],
+                        i_inters[inter_idx:inter_idx, Subzero.xpoint:Subzero.ypoint],
+                        i_inters[inter_idx:inter_idx, Subzero.overlap:Subzero.overlap]
+                    )
+                    j_np = floes.num_inters[jidx]
+                    floes.interactions[jidx][j_np, Subzero.xforce:Subzero.yforce] *= -1
+                end
+            end
+        end
+    end
+    Subzero._pass_ghost_marks_to_parents!(floes, n_init_floes)
+    for i in 1:n_init_floes
+        if !isempty(floes.ghosts[i])
+            for g in floes.ghosts[i]
+                gnp = floes.num_inters[g]
+                floes.interactions[g][1:gnp, Subzero.xpoint] .-=
+                    floes.centroid[g][1] - floes.centroid[i][1]
+                floes.interactions[g][1:gnp, Subzero.ypoint] .-=
+                    floes.centroid[g][2] - floes.centroid[i][2]
+                Subzero.add_interactions!(gnp, Subzero.get_floe(floes, i), i,
+                    floes.interactions[g][1:gnp, Subzero.xforce:Subzero.yforce],
+                    floes.interactions[g][1:gnp, Subzero.xpoint:Subzero.ypoint],
+                    floes.interactions[g][1:gnp, Subzero.overlap]
+                )
+                inp = floes.num_inters[i]
+                floes.interactions[i][(inp - gnp + 1):inp, Subzero.floeidx] .=
+                    floes.interactions[g][1:gnp, Subzero.floeidx]
+            end
+        end
+        Subzero._calc_torque!(Subzero.get_floe(floes, i))
+        k = floes.num_inters[i]
+        floes.collision_force[i][1] += sum(@view floes.interactions[i][1:k, Subzero.xforce])
+        floes.collision_force[i][2] += sum(@view floes.interactions[i][1:k, Subzero.yforce])
+        floes.collision_trq[i] += sum(@view floes.interactions[i][1:k, Subzero.torque])
+    end
+    return floes
+end
+
+#= Whether two StructArrays of floes have different collision results: rows, `num_inters`,
+`overarea`, totals, or fuse and remove marks =#
+_collision_results_differ(a, b) = any(eachindex(a)) do i
+    k = a.num_inters[i]
+    b.num_inters[i] != k || a.interactions[i][1:k, :] != b.interactions[i][1:k, :] ||
+        a.overarea[i] != b.overarea[i] || a.collision_force[i] != b.collision_force[i] ||
+        a.collision_trq[i] != b.collision_trq[i] || a.status[i].tag != b.status[i].tag ||
+        a.status[i].fuse_idx != b.status[i].fuse_idx
 end
 
 #= The floes of `got` (a `FixedWidthFloes` on the CPU) whose rows, `num_inters`, `overarea`,
@@ -356,22 +459,31 @@ _on(backend, contacts, results) = Subzero.adapt(backend, contacts),
     end
 
     #= The whole collision step without fusing and removing floes, against
-    `timestep_collisions!`, with Float64: the pairs, the forces, the contacts with walls and
-    their forces from the device's kernels, and the gather. On the backends that run the
-    collision force kernel (see `test_device_collisions.jl`). The cases have pairs that should
-    fuse, floes that should be removed at open and collision walls, which get no rows, and
-    floes with 16 rows or more. =#
+    `timestep_collisions!` on one thread, with Float64: the pairs, the forces, the contacts
+    with walls and their forces from the device's kernels, and the gather. On the backends
+    that run the collision force kernel (see `test_device_collisions.jl`). The cases have pairs
+    that should fuse, floes that should be removed at open and collision walls, which get no
+    rows, and floes with 16 rows or more. The reference is `_timestep_collisions_one_thread!`,
+    so that the test passes with any number of Julia threads; it is checked against
+    `timestep_collisions!` where their results must be the same: on one thread, and for floes
+    without ghosts. =#
     @testset "Collision forces against timestep_collisions! on $backend" for backend in
             filter(b -> !(b isa JLArrays.JLBackend), test_backends())
         FT = Float64
         consts, settings = Constants{FT}(), CollisionSettings(FT)
-        n_fuse, n_remove, n_remove_crowded, n_many = 0, 0, 0, 0
+        n_fuse, n_remove, n_remove_crowded, n_many, n_same = 0, 0, 0, 0, 0
         for (name, floes, domain) in _gather_test_cases(FT)
             n = length(floes)
             n_init_floes = count(==(0), floes.ghost_id)
-            expected = deepcopy(floes)
-            Subzero.timestep_collisions!(expected, n_init_floes, domain, consts, Δt, settings,
-                Threads.SpinLock())
+            expected = _timestep_collisions_one_thread!(deepcopy(floes), n_init_floes, domain,
+                consts, Δt, settings)
+            if Threads.nthreads() == 1 || n_init_floes == n
+                original = deepcopy(floes)
+                Subzero.timestep_collisions!(original, n_init_floes, domain, consts, Δt,
+                    settings, Threads.SpinLock())
+                @test (name, _collision_results_differ(expected, original)) == (name, false)
+                n_same += 1
+            end
             dev = Subzero.adapt(backend, Subzero.FixedWidthFloes(floes))
             pairs, _ = Subzero.find_collision_pairs!(dev, backend)
             pair_results, pair_ws = Subzero.floe_floe_interactions!(dev, pairs, consts, Δt,
@@ -394,6 +506,7 @@ _on(backend, contacts, results) = Subzero.adapt(backend, contacts),
             name == :crowded && (n_remove_crowded += removed)
             n_many += many
         end
+        @test n_same >= 2  # the copy is checked on the cases without ghosts at least
         @test n_fuse > 0
         @test n_remove_crowded > 0  # at a collision wall
         @test n_remove > n_remove_crowded  # at an open wall
