@@ -121,6 +121,16 @@ function _floe_floe_interactions_run(FT, backend)
         backend)
 end
 
+#= Function that launches every kernel of adding the collision forces to the floes, on floes
+with ghosts and walls, with forces computed on the host (see `test_device_gather.jl`) =#
+function _gather_run(FT, backend)
+    _, floes, domain = _gather_test_cases(FT)[2]
+    fwf, pairs, pair_results, walls, wall_results = _host_contact_forces(floes, domain,
+        Constants{FT}(), CollisionSettings(FT), 10)
+    return () -> Subzero.gather_interactions!(fwf, pairs, pair_results, walls, wall_results,
+        backend)
+end
+
 # Launches the one-way coupling kernel. The type of the east and west boundaries, `ew`, selects
 # the interpolation: B-splines if it's open (north and south are open), gridded if it's periodic
 function _coupling_run(FT, backend, ew)
@@ -158,6 +168,9 @@ end
     @testset "find_wall_contacts! with $FT" for FT in (Float64, Float32)
         @test isempty(_not_inlined_calls(_wall_contacts_run(FT, backend)))
     end
+    @testset "gather_interactions! with $FT" for FT in (Float64, Float32)
+        @test isempty(_not_inlined_calls(_gather_run(FT, backend)))
+    end
     #= Checked without compiling the kernel to machine code, which takes POCL minutes, and
     only with Float32: the tests of the collision forces compile it with Float64 (see
     `test_device_collisions.jl`). Only for the floes themselves: the kernel calls large
@@ -180,6 +193,7 @@ end
     end
     @test isempty(_float64_kernels(_collision_pairs_run(Float32, backend)))
     @test isempty(_float64_kernels(_wall_contacts_run(Float32, backend)))
+    @test isempty(_float64_kernels(_gather_run(Float32, backend)))
     # the check finds Float64 maths: with Float64 floes, every kernel that computes has some
     @test "timestep_floe!" in _float64_kernels(_timestep_run(Float64, backend))
 end
