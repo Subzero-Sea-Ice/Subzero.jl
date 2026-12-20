@@ -1910,7 +1910,8 @@ The steps:
    per floe.
 3. `_gather_own_rows!`: per floe, write its own and opposite rows, `num_inters` and
    `overarea`. Counting and writing go through the same loop (`_own_rows!`), so that they
-   find the same rows.
+   find the same rows. Of the rows after them, only those up to the old `num_inters` are
+   zeroed: the others are zero already, as in every `FixedWidthFloes`.
 4. `_gather_ghost_rows!`: per parent floe, add its ghosts' rows, then compute the torques and
    totals. It needs the ghosts' rows from step 3, so it's a separate kernel.
 
@@ -1966,7 +1967,8 @@ what [`find_collision_pairs!`](@ref) and [`floe_floe_interactions!`](@ref) retur
 - `overarea`: its overlaps added to it, as `timestep_collisions!` does;
 - for a parent floe, the torque of each row about its centroid, and its totals
     `collision_force` and `collision_trq`, the sums of its rows. A ghost's totals are zero.
-The floes' `interactions` are replaced; the rows after `num_inters` are zero.
+The floes' `interactions` are replaced; the rows after `num_inters` are zero. They must be
+zero when the floes are passed too, as in every `FixedWidthFloes`.
 
 The totals of floes with 16 rows or more can differ from those of `timestep_collisions!` in
 the last bits, because `sum` adds 16 values or more in an order that depends on the CPU.
@@ -2188,13 +2190,16 @@ function _count_rows!(floes::FixedWidthFloes, i, pairs, walls, keys, rows)
 end
 
 #= Write floe i's own rows and opposite rows, its `num_inters` and its `overarea`, and zero the
-rows after them =#
+rows after them that were in use. The rows after the old `num_inters` are zero already, so
+they're left as they are: writing to them is slow on GPUs, where the threads of a workgroup
+would each write a different row at the same time. =#
 function _gather_own_rows!(floes::FixedWidthFloes{FT}, i, pairs, walls, keys) where FT
+    old_rows = Int(floes.num_inters[i])
     row, area = _own_rows!(floes.interactions, floes, i, pairs, walls, keys,
         floes.overarea[i])
     floes.num_inters[i] = row % Int32
     floes.overarea[i] = area
-    for c in 1:size(floes.interactions, 3), r in (row + 1):size(floes.interactions, 2)
+    for c in 1:size(floes.interactions, 3), r in (row + 1):old_rows
         floes.interactions[i, r, c] = zero(FT)
     end
     return
