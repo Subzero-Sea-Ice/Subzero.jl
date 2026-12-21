@@ -109,6 +109,7 @@ struct FixedWidthFloes{
     fyOA::AT1
     trqOA::AT1
     hflx_factor::AT1
+    overarea::AT1
     collision_force::AT2
     collision_trq::AT1
     num_inters::IT1
@@ -215,6 +216,7 @@ function FixedWidthFloes(
         padded(floes.fyOA),
         padded(floes.trqOA),
         padded(floes.hflx_factor),
+        padded(floes.overarea),
         collision_force,
         padded(floes.collision_trq),
         num_inters,

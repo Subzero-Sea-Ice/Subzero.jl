@@ -84,7 +84,8 @@ over if/else flags.
   (`floe_floe_interaction!` for `FixedWidthFloes`), the forces of every pair, in
   batches (`floe_floe_interactions!`), and the forces from walls that don't move
   (`find_wall_contacts!`, `floe_domain_interactions!`; one kernel computes both kinds of
-  forces). The backend comes from
+  forces), and adding these forces to the floes' interactions, torques and totals
+  (`gather_interactions!`). The backend comes from
   `Simulation(; backend)` (default `CPU()`), and the same kernels run on the CPU.
 - The goal is to run on any GPU that KernelAbstractions supports (NVIDIA, AMD, Apple,
   Intel), not just CUDA. Subzero doesn't depend on any GPU package: users load one
@@ -195,6 +196,13 @@ over if/else flags.
   on the machine, so test kernels that use such functions with a tolerance on every
   backend, also where they match exactly locally. Other kernels (`+`, `*`, `/`, `sqrt`) can
   be tested exactly on the CPU backends.
+- The original to match is the CPU code run on one thread. With several threads,
+  `timestep_collisions!` gives other results when floes have ghosts, which change from run
+  to run (a known limitation that may stay). The port must give the one-thread results on
+  every backend and with any number of threads. A test that uses such a function as its
+  reference must get the one-thread results whatever `julia -t` is (`Pkg.test` passes the
+  thread count on), e.g. from a copy with a plain loop instead of `Threads.@threads`
+  (`_timestep_collisions_one_thread!` in `test/test_physical_processes/test_device_gather.jl`).
 - With Float32 floes, use Float32 maths throughout. Don't promote to Float64 inside a
   function to copy the original's Float32 results (GeometryOps does this in places, e.g.
   its orientation tests and clipping). Float64 maths is slow on consumer GPUs and fails on

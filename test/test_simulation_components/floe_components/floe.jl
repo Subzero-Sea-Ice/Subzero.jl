@@ -248,6 +248,7 @@
     @testset "FixedWidthFloes" begin
         FT = Float64
         floes = _make_timestep_test_floes(FT, FloeSettings())
+        floes.overarea .= 1e3 .* eachindex(floes)
         fwf = Subzero.FixedWidthFloes(floes)
         n = length(floes)
         # Ragged fields are padded to the longest floe
@@ -268,6 +269,7 @@
         @test isempty(_failing(i -> fwf.collision_force[i, :] == vec(floes.collision_force[i]), 1:n))
         @test isempty(_failing(i -> fwf.stress_accum[i, :, :] == floes.stress_accum[i], 1:n))
         @test fwf.rmax[1:n] == floes.rmax
+        @test fwf.overarea[1:n] == floes.overarea
         @test fwf.status[1:n] == fill(Int32(Subzero.active), n)
         @test all(iszero, fwf.ghost_id) && all(iszero, fwf.num_ghosts) && all(iszero, fwf.ghosts)
         # Ghosts, ghost ids, and status
