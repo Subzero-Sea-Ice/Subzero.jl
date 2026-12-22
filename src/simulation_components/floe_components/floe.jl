@@ -38,7 +38,7 @@ const FLOE_DEF = "`floe::Floe`: singular floe within the simulation"
     trqOA::FT = 0.0         # torque from ocean and Atmos
     hflx_factor::FT = 0.0   # heat flux factor can be multiplied by floe height
                             #   to get the heatflux
-    overarea::FT = 0.0      # total overlap with other floe
+    overarea::FT = 0.0      # total overlap with other floes and the domain this step
     collision_force::Matrix{FT} = zeros(1, 2)
     collision_trq::FT = 0.0
     interactions::Matrix{FT} = zeros(0, 7)

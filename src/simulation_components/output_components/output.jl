@@ -968,7 +968,7 @@ function getattrs(output::Symbol)
         output == :v_grid ? ("m/s", "Average floe y-direction velocity in grid cell") :
         output == :dudt_grid ? ("m/s^2", "Average floe x-direction acceleration in grid cell") :
         output == :dvdt_grid ? ("m/s^2", "Average floe y-direction acceleration in grid cell") :
-        output == :overarea_grid ? ("m", "Average overlap area of floe with other floes in grid cell") :
+        output == :overarea_grid ? ("m^2", "Average overlap area of floe with other floes in grid cell") :
         output == :mass_grid ? ("kg", "Average mass of floes in grid cell") :
         output == :area_grid ? ("m^2", "Average area of floes in grid cell") :
         output == :height_grid ? ("m", "Average height of floes in grid cell") :

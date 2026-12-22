@@ -680,6 +680,7 @@ function timestep_collisions!(
         fill!(floes.collision_force[i], FT(0))
         floes.collision_trq[i] = FT(0.0)
         floes.num_inters[i] = 0
+        floes.overarea[i] = FT(0)
         for j in i+1:length(floes)
             id_pair, ghost_id_pair =
                 if floes.id[i] > floes.id[j]
